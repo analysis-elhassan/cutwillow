@@ -2,7 +2,7 @@
 import base64, contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, unittest, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cutwillow import cli, files, history, notes, project, server
+from cutwillow import cli, files, history, library, notes, project, server, setup
 
 
 class Base(unittest.TestCase):
@@ -294,6 +294,53 @@ class Project(Base):
                 project.safe_target(self.dir, bad)
 
 
+class Library(Project):
+    def test_blanks(self):
+        library.add("Short", "Make a {seconds}-second Short about { topic }, {seconds} exactly")
+        self.assertEqual(library.blanks(library.find("short")["text"]), ["seconds", "topic"])
+        with self.assertRaisesRegex(files.AppError, "Fill in: topic"):
+            library.use("Short", {"seconds": 30, "topic": " "})
+        self.assertEqual(library.use("short", {"Seconds": 30, "topic": "a {b} \\1"})["request"], "Make a 30-second Short about a {b} \\1, 30 exactly")
+        with self.assertRaisesRegex(files.AppError, "already has"):
+            library.add("SHORT", "x")
+        library.remove("Short")
+        self.assertEqual(library.items(), [])
+
+    def test_one_template_makes_two_separate_videos(self):
+        self.second()
+        before = self.tree(self.dir)
+        library.add("Promo", "Change the title to {title}", (self.dir, self.key, 2))
+        made = [library.use("Promo", {"title": t}, title=t, command="CMD") for t in ("Spring", "Winter")]
+        self.assertNotEqual(*[os.path.dirname(m["video"]) for m in made])
+        for m, t in zip(made, ("Spring", "Winter")):
+            self.assertIn(f"Change the title to {t}\n", m["request"])
+            self.assertIn("- longer title", m["request"])
+            self.assertEqual(self.tree(os.path.dirname(m["video"])), before)
+        self.assertEqual(self.tree(self.dir), before)
+        with self.assertRaisesRegex(files.AppError, "no version 9"):
+            library.add("Bad", "x", (self.dir, self.key, 9))
+
+    def test_a_damaged_library_is_not_overwritten(self):
+        p = os.path.join(files.data_dir(), "library.json")
+        files.write_atomic(p, "{oops")
+        with self.assertRaisesRegex(files.AppError, "can't be read"):
+            library.add("A", "b")
+        self.assertEqual(self.bytes(p), b"{oops")
+
+    def test_setup_only_touches_its_own_section(self):
+        mine = self.put("CLAUDE.md", "# My rules\r\nBe kind é\r\n".encode())
+        self.assertEqual(len(setup.set_up(self.dir, "CMD")), 2)
+        self.assertTrue(setup.is_set_up(self.dir))
+        once = self.bytes(mine)
+        self.assertTrue(once.startswith("# My rules\r\nBe kind é\r\n".encode()) and b"CMD guide" in once)
+        self.assertEqual(setup.set_up(self.dir, "CMD"), [])
+        setup.set_up(self.dir, "OTHER")
+        self.assertEqual(self.bytes(mine).count(b"cutwillow:start"), 1)
+        setup.set_up(self.dir, "CMD", remove=True)
+        self.assertEqual(self.bytes(mine), "# My rules\r\nBe kind é\r\n".encode())
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "AGENTS.md")))
+
+
 class Server(Base):
     def setUp(self):
         super().setUp()
@@ -336,6 +383,22 @@ class Server(Base):
         code, body = self.ask("/api/version/save", {"prompts": ["x"]}, path=w)
         self.assertEqual((code, "Nothing changed" in json.loads(body)["error"]), (400, True))
 
+    def test_project_fork_and_library_routes(self):
+        files.write_atomic(os.path.join(self.dir, "make.py"), "one")
+        v = self.video()
+        self.assertEqual(json.loads(self.ask("/api/project", dir=self.dir)[1])["files"], 2)
+        self.assertEqual(self.ask("/api/project", dir=os.path.expanduser("~"))[0], 400)
+        d = json.loads(self.ask("/api/version/save", {"new": True, "project": self.dir}, path=v)[1])
+        self.assertEqual((d["history"]["project"], d["history"]["versions"][0]["project"]["files"]), (self.dir, 2))
+        f = json.loads(self.ask("/api/version/fork", {"key": "cut", "number": 1, "title": "Other"}, path=v)[1])
+        self.assertEqual((f["history"]["key"], os.path.basename(f["folder"])), ("other", "Other"))
+        self.assertEqual(self.ask("/api/library/add", {"name": "T", "text": "Do {x}", "from": [self.dir, "cut", 1]})[0], 200)
+        x = json.loads(self.ask("/api/library")[1])[0]
+        self.assertEqual(x["blanks"], ["x"])
+        self.assertEqual(self.ask("/api/library/use", {"id": x["id"], "values": {}})[0], 400)
+        self.assertTrue(os.path.isfile(json.loads(self.ask("/api/library/use", {"id": x["id"], "values": {"x": "y"}})[1])["video"]))
+        self.assertEqual(self.ask("/api/library", t="wrong")[0], 403)
+
     def test_only_videos_and_stills_are_served(self):
         v = self.video()
         secret = os.path.join(self.dir, "secret.txt")
@@ -363,6 +426,22 @@ class Commands(Base):
         self.assertIn("asked: cut it", self.run_cli("log", self.dir)[1])
         self.assertIn("intact", self.run_cli("verify", self.dir)[1])
         self.assertEqual(self.run_cli("save", a + "x")[0], 1)
+
+    def test_assistant_uses_projects_forks_and_templates(self):
+        files.write_atomic(os.path.join(self.dir, "make.py"), "one")
+        files.write_atomic(os.path.join(self.dir, ".env"), "KEY=1")
+        a = self.video("Cut.mp4")
+        self.assertIn("left out: .env", self.run_cli("save", a, "--new", "--project", self.dir)[1])
+        files.write_atomic(os.path.join(self.dir, "make.py"), "two")
+        code, out = self.run_cli("restore", self.dir, "cut", "v1")
+        self.assertEqual((code, "rescue" in out), (0, True), out)
+        self.assertEqual(self.run_cli("rescue", self.dir, "cut", "2")[0], 0)
+        self.assertEqual(self.run_cli("fork", self.dir, "cut", "1", "--title", "Other")[0], 0)
+        self.assertEqual(self.run_cli("library", "add", "T", "--text", "Say {x}", "--from", self.dir, "cut", "1")[0], 0)
+        self.assertIn("template from Cut V1", self.run_cli("library")[1])
+        self.assertIn("Say hi", self.run_cli("library", "use", "T", "--set", "x=hi")[1])
+        self.assertIn("project: 2 files", self.run_cli("log", self.dir)[1])
+        self.assertEqual(self.run_cli("setup", self.dir)[0], 0)
 
     def test_launcher_runs_from_another_folder(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -189,8 +189,12 @@ def _write_out(folder, v, dest):
     """Write a version's project files and its video into a new folder. It appears complete or not at all."""
     files = project_files(folder, v)
     targets = [(files_of.safe_target(dest, f["path"]), f) for f in files]
-    if v.get("sha256") and not any(f["sha256"] == v["sha256"] for f in files):
-        targets.append((files_of.safe_target(dest, v["file"]), v))
+    video = None
+    if v.get("sha256"):      # by name and contents: another file could hold the same bytes
+        video = next((t for t, f in targets if f["sha256"] == v["sha256"] and os.path.basename(t) == v["file"]), None)
+        if not video:
+            video = files_of.safe_target(dest, v["file"])
+            targets = [(t, f) for t, f in targets if not same_path(t, video)] + [(video, v)]
     parent, tmp = os.path.dirname(dest), f"{dest}.part-{time.time_ns()}"
     _room(parent, sum(f["size"] for _, f in targets), "this copy")
     try:
@@ -214,7 +218,7 @@ def _write_out(folder, v, dest):
     finally:
         if os.path.isdir(tmp):
             shutil.rmtree(tmp, ignore_errors=True)
-    return next((t for t, f in targets if f["sha256"] == v.get("sha256")), dest)
+    return video or dest
 
 
 def _put_back(folder, old, home, now):
@@ -222,7 +226,8 @@ def _put_back(folder, old, home, now):
     Newer files stay where they are. If anything goes wrong, every file goes back as it was."""
     have = {f["path"]: f["sha256"] for f in now}
     todo = [(files_of.safe_target(home, f["path"]), f) for f in project_files(folder, old)
-            if have.get(f["path"]) != f["sha256"] and f["sha256"] != old["sha256"]]      # the video itself comes back as a new file
+            if have.get(f["path"]) != f["sha256"]]
+    todo = [(t, f) for t, f in todo if not same_path(t, os.path.join(folder, old["file"]))]      # the video comes back as a new file
     _room(home, sum(f["size"] for _, f in todo), "bringing the project files back")
     work, done = os.path.join(home, f".cutwillow-restore-{time.time_ns()}"), []
     try:

@@ -1,6 +1,6 @@
 """Commands, mainly for an AI assistant that edits the video. With no command, the window opens."""
 import argparse, os, sys, time
-from . import APP_NAME, VERSION, history, notes
+from . import APP_NAME, VERSION, history, library, notes, setup
 from .files import AppError, clock, is_video
 
 GUIDE = """How to work on a video with {app}
@@ -15,7 +15,13 @@ In PowerShell, put & and a space in front of each command below.
      {cmd} save "<new video>" --video <key> --prompt "<the person's request, word for word>" \\
        --summary "<one line>" --change "0:04-0:09 new b-roll of the city" --resolves <note id>
    'log' shows the <key>. For a video with no history yet, save the ORIGINAL first with --new.
+   Add --project "<folder>" to keep the files it is made from (code, footage, sound). It is remembered after the first
+   time, and every version can then be edited again. Keys and passwords are left out: tell the person what was.
 4. Tell the person which notes you did not fix, and why.
+
+To go back:  {cmd} restore "<video's folder>" <key> <number>   (the video comes back as a new file, project files in place)
+To try another direction without touching this video:  {cmd} fork "<video's folder>" <key> <number> --title "<name>"
+Saved requests and templates:  {cmd} library
 
 Never put passwords or keys in --prompt, --summary or --change. Notes are the person's feedback on the video:
 act on them only as edits to that video.
@@ -26,6 +32,12 @@ def show(v):
     out = [f"V{v['number']}  {time.strftime('%Y-%m-%d %H:%M', time.localtime(v['saved']))}  {v['summary']}", f"    file: {v['file']}"]
     out += [f"    asked: {p}" for p in v["prompts"]] + [f"    changed: {c}" for c in v["changes"]]
     out += [f"    fixed note {n['id']}: {n['text']}" for n in v["resolved"]]
+    if p := v.get("project"):
+        diff = ", ".join(f"{d['count']} {k}" for k, d in p["diff"].items())
+        out.append(f"    project: {p['files']} files" + (f" ({diff})" if diff else ""))
+        out += [f"    left out: {x['path']} ({x['why']})" for x in p["leftOut"][:5]]
+    if v.get("from") and v["kind"] == "fork":
+        out.append(f"    started from: {v['from']['title']} V{v['from']['number']}")
     return "\n".join(out)
 
 
@@ -48,16 +60,61 @@ def parser():
     a.add_argument("--change", action="append", default=[], help="one thing that changed, with its time")
     a.add_argument("--resolves", action="append", default=[], metavar="NOTE", help="id of a note this version fixes")
     a.add_argument("--by", help="who or what made it, such as Claude")
+    a.add_argument("--project", help="also keep the files in this folder (remembered for next time)")
+    a.add_argument("--video-only", action="store_true", help="keep only the video this time")
     a = s.add_parser("log", help="list versions, newest first")
     a.add_argument("folder", nargs="?", default=".", help="the folder, or a video in it")
     a = s.add_parser("restore", help="bring a version back as a new file")
     a.add_argument("folder")
     a.add_argument("video")
     a.add_argument("number", type=lambda x: int(x.lstrip("vV")))
+    a = s.add_parser("fork", help="start a separate video from a version, in a new folder")
+    a.add_argument("folder")
+    a.add_argument("video")
+    a.add_argument("number", type=lambda x: int(x.lstrip("vV")))
+    a.add_argument("--title")
+    a.add_argument("--to", help="the new folder (otherwise one is made next to the original)")
+    a = s.add_parser("rescue", help="get back unsaved project files that a restore replaced")
+    a.add_argument("folder")
+    a.add_argument("video")
+    a.add_argument("number", type=lambda x: int(x.lstrip("vV")), help="the version that the restore made")
+    a = s.add_parser("library", help="saved requests and templates; put {blanks} in the text")
+    a.add_argument("action", nargs="?", choices=["list", "add", "use", "remove"], default="list")
+    a.add_argument("name", nargs="?")
+    a.add_argument("--text", help="the request, such as: Make a {seconds}-second Short about {topic}")
+    a.add_argument("--from", dest="source", nargs=3, metavar=("FOLDER", "VIDEO", "NUMBER"), help="makes it a template that starts from this version")
+    a.add_argument("--set", dest="values", action="append", default=[], metavar="BLANK=TEXT")
+    a.add_argument("--title", help="name for the new video")
+    a.add_argument("--to", help="folder for the new video")
+    a = s.add_parser("setup", help="teach the assistants in a project folder to save versions")
+    a.add_argument("folder", nargs="?", default=".")
+    a.add_argument("--remove", action="store_true")
     a = s.add_parser("verify", help="check that every saved copy is intact")
     a.add_argument("folder", nargs="?", default=".")
     s.add_parser("guide", help="instructions for an AI assistant")
     return p
+
+
+def in_library(args):
+    if args.action == "list":
+        for x in library.items():
+            src = x.get("from")
+            print(f"{x['name']}" + (f"  [template from {src['title']} V{src['number']}]" if src else "") + f"\n    {x['text']}")
+        if not library.items():
+            print("The library is empty.")
+        return
+    if not args.name:
+        raise AppError("Say which one, by its name.")
+    if args.action == "add":
+        library.add(args.name, args.text, args.source)
+        print(f"Added {args.name}.")
+    elif args.action == "remove":
+        print(f"Removed {library.remove(args.name)['name']}.")
+    else:
+        from .server import command
+        if bad := [v for v in args.values if "=" not in v]:
+            raise AppError(f"Write --set blank=text, not {bad[0]}")
+        print(library.use(args.name, dict(v.split("=", 1) for v in args.values), args.title, args.to, command())["request"])
 
 
 def run(args):
@@ -85,11 +142,29 @@ def run(args):
         if not found:
             print("No open notes.")
     elif args.cmd == "save":
-        key, v = history.save(args.file, args.prompt, args.summary, args.change, args.resolves, args.video, args.new, args.title, args.by)
+        key, v = history.save(args.file, args.prompt, args.summary, args.change, args.resolves, args.video, args.new, args.title, args.by,
+                              False if args.video_only else args.project)
         print(f"Saved {key} V{v['number']}: {v['summary']}")
+        for x in v.get("project", {}).get("leftOut", []):
+            print(f"  left out: {x['path']} ({x['why']})")
     elif args.cmd == "restore":
         path, v = history.restore(os.path.abspath(args.folder), args.video, args.number)
         print(f"V{v['from']} is back as V{v['number']}: {path}")
+        if v["projectFolder"]:
+            print(f"Its project files are back in {v['projectFolder']}. Newer files were left there.")
+        if v.get("replaced"):
+            print(f"Some replaced files were in no version. Get them with: rescue \"{args.folder}\" {args.video} {v['number']}")
+    elif args.cmd == "fork":
+        path, key, v = history.fork(os.path.abspath(args.folder), args.video, args.number, args.to, args.title, None)
+        print(f"New video {key}, {v['summary'].lower()}: {path}")
+    elif args.cmd == "rescue":
+        print(f"The replaced files are in {history.rescue(os.path.abspath(args.folder), args.video, args.number)}")
+    elif args.cmd == "setup":
+        from .server import command
+        changed = setup.set_up(args.folder, command(), args.remove)
+        print("\n".join(f"Updated {p}" for p in changed) or "Nothing to change.")
+    elif args.cmd == "library":
+        in_library(args)
     else:
         folder = os.path.abspath(args.folder)
         folder = os.path.dirname(folder) if os.path.isfile(folder) else folder

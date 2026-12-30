@@ -1,20 +1,14 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, history, notes
-from .files import VIDEO, AppError, is_video, probe, read_json, same_path, write_atomic, write_json
+from . import APP_NAME, VERSION, history, library, notes, project, setup
+from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 HOME = os.path.expanduser("~")
 PORTS = range(8791, 8811)      # Frame Notes uses 8790, so both can be open
 MAX_BODY = 25 * 1024 * 1024
 STATIC = {"/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml"}
-
-
-def data_dir():
-    d = os.environ.get("CUTWILLOW_DATA") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(HOME, ".local", "share"), APP_NAME)
-    os.makedirs(d, exist_ok=True)
-    return d
 
 
 def recent(add=None):
@@ -53,14 +47,17 @@ def find_file(name, size):
     return hits
 
 
-def pick_dialog(initial):
+def pick_dialog(initial, folder=False):
     from tkinter import Tk, filedialog
     root = Tk()
     root.withdraw()
     root.attributes("-topmost", True)
-    p = filedialog.askopenfilename(parent=root, title=f"{APP_NAME}: choose a video",
-                                   initialdir=initial if initial and os.path.isdir(initial) else os.path.join(HOME, "Desktop"),
-                                   filetypes=[("Videos", "*.mp4 *.mov *.m4v *.webm *.mkv *.avi"), ("All files", "*.*")])
+    start = initial if initial and os.path.isdir(initial) else os.path.join(HOME, "Desktop")
+    if folder:
+        p = filedialog.askdirectory(parent=root, title=f"{APP_NAME}: choose the project folder", initialdir=start, mustexist=True)
+    else:
+        p = filedialog.askopenfilename(parent=root, title=f"{APP_NAME}: choose a video", initialdir=start,
+                                       filetypes=[("Videos", "*.mp4 *.mov *.m4v *.webm *.mkv *.avi"), ("All files", "*.*")])
     root.destroy()
     return os.path.normpath(p) if p else None
 
@@ -207,9 +204,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self.server.pick_lock.acquire(blocking=False):
                 return self.reply(200, {"path": None, "busy": True})
             try:
-                p = pick_dialog(q.get("dir"))
+                p = pick_dialog(q.get("dir"), folder=bool(q.get("folder")))
             finally:
                 self.server.pick_lock.release()
+            if q.get("folder"):
+                return self.reply(200, {"path": p})
             return self.reply(200, {"path": p if is_video(p) else None, "notVideo": bool(p) and not is_video(p)})
         if path == "/api/find":
             hits = find_file(q.get("name", ""), int(q["size"]) if q.get("size", "").isdigit() else None)
@@ -219,6 +218,13 @@ class Handler(BaseHTTPRequestHandler):
             if not q.get("refresh"):
                 recent(p)
             return self.reply(200, describe(p))
+        if path == "/api/library":
+            return self.reply(200, [{**x, "blanks": library.blanks(x["text"])} for x in library.items()])
+        if path == "/api/project":
+            d = project.check_folder(q.get("dir", ""))
+            found, left = project.scan(d)
+            return self.reply(200, {"folder": d, "files": len(found), "bytes": sum(st.st_size for _, _, st in found),
+                                    "leftOut": [{"path": a, "why": b} for a, b in left[:50]], "assistant": setup.is_set_up(d)})
         if path == "/api/probe":
             return self.reply(200, probe(self.video(q)))
         if path == "/media":
@@ -243,6 +249,16 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.reply(413, {"error": "That's too big to save."})
         b = json.loads(self.rfile.read(n) or b"{}")
+        if path == "/api/library/add":
+            library.add(b.get("name"), b.get("text"), b.get("from"))
+            return self.reply(200, {"ok": True})
+        if path == "/api/library/remove":
+            library.remove(b["id"])
+            return self.reply(200, {"ok": True})
+        if path == "/api/library/use":
+            return self.reply(200, library.use(b["id"], b.get("values"), b.get("title"), command=command()))
+        if path == "/api/setup":
+            return self.reply(200, {"changed": setup.set_up(b["folder"], command(), remove=bool(b.get("remove")))})
         p = self.video(q)
         if path == "/api/note/add":
             notes.add(p, b.get("text"), b.get("seconds") or 0, b.get("frame"), b.get("duration"), b.get("drawing"))
@@ -252,7 +268,11 @@ class Handler(BaseHTTPRequestHandler):
             notes.delete(p, b["id"])
         elif path == "/api/version/save":
             history.save(p, prompts=b.get("prompts") or [], summary=b.get("summary") or "", resolves=b.get("resolves") or [],
-                         video=b.get("video"), new=bool(b.get("new")), title=b.get("title"), made_by="You")
+                         video=b.get("video"), new=bool(b.get("new")), title=b.get("title"), made_by="You", project=b.get("project"))
+        elif path == "/api/version/fork":
+            p, _, _ = history.fork(os.path.dirname(p), b["key"], b["number"], title=b.get("title"))
+        elif path == "/api/version/rescue":
+            return self.reply(200, {"folder": history.rescue(os.path.dirname(p), b["key"], int(b["number"]))})
         elif path == "/api/version/restore":
             p, _ = history.restore(os.path.dirname(p), b["key"], int(b["number"]))
         else:

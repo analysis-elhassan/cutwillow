@@ -5,6 +5,14 @@ VIDEO = re.compile(r"\.(mp4|mov|m4v|webm|mkv|avi)$", re.I)
 NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
 
 
+def data_dir():
+    """The app's own settings on this computer: recent videos and the library. Never your videos."""
+    d = os.environ.get("CUTWILLOW_DATA") or os.path.join(
+        os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share"), "Cutwillow")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
 class AppError(Exception):
     """A problem to show to the person in plain words."""
 
