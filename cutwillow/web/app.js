@@ -65,7 +65,8 @@ function chain(x) {      // a version and everything it was built on, newest fir
 /* The version on screen, or null when the file on screen isn't saved as one. */
 const me = () => cmp ? ver(cmp.b) : old || ver(info.history?.current) || null;
 /* The same, but for a file that changed since: the version it was last saved as. */
-const near = () => me() || all().filter(x => x.file.toLowerCase() === info.name.toLowerCase()).at(-1) || null;
+const lastSaved = () => all().filter(x => x.file.toLowerCase() === info.name.toLowerCase()).at(-1) || null;
+const near = () => me() || lastSaved();
 const canWrite = () => !!info && !old && !cmp;
 
 /* Times move when something was cut or added. shift is only what a change says; nothing is guessed. */
@@ -143,7 +144,7 @@ async function openPath(path, at = 0) {
   $("empty").hidden = true; document.querySelector("main").hidden = $("nameWrap").hidden = $("focusBtn").hidden = false;
   document.title = info.name + " - Cutwillow";
   history.replaceState(null, "", "/?" + new URLSearchParams({ t: T, video: info.path }));
-  render(); load(at);
+  render(); load(at); showCurrent();
   fps = 30;
   const p = info.path;
   call("api/probe", { path: p }).then(d => { if (info.path === p && d.fps) fps = d.fps; }).catch(() => {});
@@ -155,8 +156,9 @@ function watch(x, at = v.currentTime) {
   if (x?.live && x.file.toLowerCase() !== info.name.toLowerCase()) return openPath(info.folder + "\\" + x.file, at);
   cancelNote();
   old = x && x.number !== info.history.current ? x : null;
-  render(); load(at);
+  render(); load(at); showCurrent();
 }
+const showCurrent = () => $("tree").querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 
 const source = x => !x || (x.number === info.history.current && !old) ? url("media", { path: info.path, v: info.stamp })
   : url("version", { path: info.path, key: info.history.key, n: x.number });
@@ -198,7 +200,6 @@ function renderTop() {
   $("mode").hidden = all().length < 2;
   $("mWatch").setAttribute("aria-pressed", !cmp); $("mCompare").setAttribute("aria-pressed", !!cmp);
   $("saveVersionBtn").hidden = !!x;
-  $("noteBtn").hidden = !!cmp;
 }
 function renderMenu() {
   $("menu").replaceChildren(el("p", { textContent: "Videos in this folder" }), ...info.videos.map(f => {
@@ -231,7 +232,7 @@ function renderTree() {
   const h = info.history, find = $("search").value.trim().toLowerCase(), past = all(), lane = new Map(), now = me();
   for (const x of [...past].reverse()) if (!lane.has(x)) { const free = lane.size ? Math.max(...lane.values()) + 1 : 0; for (const y of chain(x)) { if (lane.has(y)) break; lane.set(y, free); } }
   const rows = [], beside = Math.max(0, ...lane.values()) + 1;      // clear of every line that passes by
-  if (!now && !cmp) rows.push({ x: 0, from: near(), id: "now", on: true, name: "Not saved", text: near() ? `Changed since V${near().number}` : info.name, small: "Press “Save as version” to keep it", click: null });
+  if (!ver(h?.current)) rows.push({ x: 0, from: lastSaved(), id: "now", on: !now, name: "Not saved", text: lastSaved() ? `Changed since V${lastSaved().number}` : info.name, small: "Press “Save as version” to keep it", click: () => watch(null) });
   for (const x of [...past].reverse()) {
     for (const f of h.forks.filter(f => f.number === x.number).reverse()) rows.push({ x: beside, from: x, id: f.id, apart: true, gone: f.missing || !f.video, name: "Branch", text: f.title,
       small: f.missing ? "Its folder can't be found" : f.video ? "Separate video, opens on click" : "Its video file is gone", click: f.video ? () => openPath(f.video) : null });
@@ -244,9 +245,9 @@ function renderTree() {
   const seen = rows.filter(r => !find || text(r).toLowerCase().includes(find));
   const at = r => 13 + Math.min(r.x, 4) * 16, spots = new Map();
   const cards = seen.map(r => {
-    const b = el("button", { className: "ver" + (r.apart ? " apart" : "") + (r.gone ? " gone" : ""), disabled: !r.click && !r.on, title: r.text, onclick: r.click },
+    const b = el("button", { className: "ver" + (r.apart ? " apart" : "") + (r.gone ? " gone" : ""), disabled: !r.click, title: r.text, onclick: r.click },
       r.version ? el("span", { className: "th" }, r.version.thumb ? el("img", { alt: "", src: url("thumb", { path: info.path, key: h.key, n: r.version.number }) }) : null) : null,
-      el("b", { textContent: r.name }), r.text, el("small", { textContent: r.small }),
+      el("span", { className: "ttl" }, el("b", { textContent: r.name }), r.text), el("small", { textContent: r.small }),
       r.version?.mark ? el("span", { className: "badge " + r.version.mark, textContent: r.version.mark === "best" ? "Best so far" : "Didn't work" }) : null);
     b.setAttribute("aria-current", !!r.on);
     b.style.marginLeft = at(r) + 13 + "px"; b.style.width = `calc(100% - ${at(r) + 13}px)`;
@@ -437,7 +438,7 @@ function renderTray() {
   const n = openNotes().length, u = undone().length, x = me();
   $("compose").hidden = pendingAt === null; $("request").hidden = pendingAt !== null;
   if (old) return void $("request").replaceChildren(el("p", { textContent: `V${x.number} is only in the history now. Bring it back to write notes on it or work from it.` }), el("button", { className: "gold wide", textContent: "Bring back V" + x.number, onclick: () => bringBack(x) }));
-  if (cmp) return void $("request").replaceChildren(el("p", { textContent: "Comparing. Notes are written while watching one version." }), line("Watch V" + x.number, () => watch(x)));
+  if (cmp) return void $("request").replaceChildren(el("p", { textContent: `Press N to write a note on V${x.number} at this moment.` }));
   if (!n && !u) return void $("request").replaceChildren(el("p", { textContent: "No open notes. Add one, and your next request is written here." }));
   const opened = $("request").querySelector("details")?.open;
   $("request").replaceChildren(el("p", {}, el("b", { textContent: [n && count(n, "open note"), u && `${count(u, "change")} to undo`].filter(Boolean).join(" and ") }), " will go into the next version."),
@@ -567,9 +568,15 @@ function showNote(n) {
   v.pause(); seek(n.at);
   renderStory(); showInk();
 }
-function startNote() {
+async function startNote() {
   if (!info) return;
-  if (cmp) return status("Go back to Watch to write a note.");
+  if (cmp) {      // write it on the newer one, at the same moment
+    const at = v.currentTime;
+    v.pause();
+    await watch(me(), at);
+    if (!canWrite()) return startNote();      // says why not
+    if (v.seeking || v.readyState < 2) await new Promise(r => { v.addEventListener("seeked", r, { once: true }); setTimeout(r, 4000); });
+  }
   if (old) return status(`V${old.number} is only in the history now. Bring it back to write notes on it.`);
   v.pause();
   sel = null;

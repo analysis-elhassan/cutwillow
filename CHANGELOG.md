@@ -2,6 +2,13 @@
 
 ## 0.4.0 (not released yet)
 
+- New window: versions as a tree with pictures, changes and notes on one strip under the video, and the story of each version beside it.
+- Compare in the same window with a slider, side by side or by flipping. After a cut, the older version stays in step.
+- Ask to undo a single change. Mark the best version, or say why one didn't work; later requests mention it.
+- Open notes follow along to the next version until they are fixed.
+- A message with "See it" and "Compare" when an assistant saves a new version.
+- Quick words for notes, larger text, and a first screen that explains the three steps.
+- A version can say how it was made (`--made`).
 - Draw arrows, boxes and pen marks on a frame. They are saved on the note's still, and described in words for the assistant.
 - Keep the project files with each version. Passwords and keys are left out.
 - Bring back a version together with its project files. Unsaved work that gets replaced is kept.

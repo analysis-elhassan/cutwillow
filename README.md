@@ -10,14 +10,16 @@ A willow can grow a whole new tree from one cutting. Your video can grow from an
 
 - **Notes on exact frames.** Pause, press `N`, write what's wrong. Draw an arrow, box or pen mark to show exactly where. A still is saved with each note.
 - **Every version kept.** Each one has its prompt, what changed, and which notes it fixed.
-- **Compare two versions** side by side, playing together.
+- **See changes and notes under the video,** on one strip. Click one to jump there.
+- **Compare two versions** with a slider, side by side or by flipping, playing in step even after a cut.
+- **Undo just one change,** mark the best version, and say why another didn't work. It all goes into the next request.
 - **Go back any time.** An old video returns as a new file. If you keep the project files too, they go back to how they were, and today's copies are kept first.
 - **Start new videos from old ones.** Copy any version into a separate video, or save it as a template with blanks to fill in.
 - **A library of requests** you use again and again, such as "Make a {seconds}-second Short about {topic}".
 - **Works with any assistant that can run commands,** such as Claude Code or Codex.
 - **Private.** No account, no upload, no tracking. Everything stays on your computer.
 
-<p align="center"><img src="assets/screenshot.jpg" alt="The Cutwillow window: a video on the left, and its versions with prompts and changes on the right" width="860"></p>
+<p align="center"><img src="assets/screenshot.jpg" alt="The Cutwillow window: versions as a tree on the left, the video with its changes and notes in the middle, and what was asked on the right" width="860"></p>
 
 Cutwillow doesn't cut video itself. Your assistant makes the edit; Cutwillow carries your feedback and remembers the results.
 
@@ -42,10 +44,21 @@ With Python 3.10 or newer, and nothing else to install:
 ## How it works
 
 1. Open a video and press **Save as version**. That's V1.
-2. Pause where something is wrong, press **N**, and write a note. Press **D** to draw on the frame.
-3. Press **Ask for a new version** and paste the message into your assistant.
-4. Your assistant renders a new file and saves it as V2, naming the notes it fixed. The window updates by itself.
-5. **Compare versions**, or **Bring back** an earlier one.
+2. Pause where something is wrong, press **N**, write a note, and draw on the picture if it helps.
+3. Press **Copy request for your assistant** and paste it there.
+4. Your assistant renders a new file and saves it as V2, naming the notes it fixed. The window tells you when it's there.
+5. **Compare** the two, mark the best one, or bring an earlier one back. Notes that aren't fixed yet follow along.
+
+| Key | What it does |
+|---|---|
+| `Space` | Play or pause |
+| `N`, `D` | Write a note, or start by drawing |
+| `,` and `.` | One frame back or forward |
+| `←` and `→` | Five seconds back or forward |
+| `X` | Flip between two versions while comparing |
+| `F` | Hide or show the side panels |
+| `M` | Sound |
+| `Ctrl` with `+` or `-` | Make everything larger or smaller |
 
 ## Commands
 
@@ -56,6 +69,7 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 | `guide` | Explains the workflow to an assistant |
 | `notes "video.mp4"` | Lists open notes, their stills and what was drawn on them |
 | `save "new.mp4" --video <key> --prompt "..."` | Keeps a video as the next version |
+| `save ... --made "..."` | Adds how it was made: assistant, model and settings |
 | `save ... --project "folder"` | Keeps the project files too (remembered next time) |
 | `log "folder"` | Lists versions, newest first |
 | `restore "folder" <key> 1` | Brings version 1 back as a new file |
