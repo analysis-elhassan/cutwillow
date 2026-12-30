@@ -1,13 +1,14 @@
 """Versions of a video, kept next to it in <folder>/.cutwillow:
 
-  objects/ab/<sha256>              every saved video once, named by its contents
-  videos/<key>/video.json          title of the video
+  objects/ab/<sha256>              every saved file once, named by its contents
+  videos/<key>/video.json          title of the video, and where its project files are
   videos/<key>/versions/0001.json  one file per version: what was asked, what changed, which object
 
-A version is never changed after it is written, and no command deletes or overwrites a video file."""
-import hashlib, os, re, shutil, time
-from . import notes as notes_mod
-from .files import AppError, is_video, lock, probe, read_json, same_path, stem, write_json
+A version can also keep the project files it was made from. They are listed in a "manifest", which is itself an object.
+A version is never changed after it is written. Only restore replaces files of yours, and it keeps today's copies first."""
+import hashlib, json, os, re, shutil, time
+from . import notes as notes_mod, project as files_of
+from .files import AppError, is_video, lock, probe, read_json, same_path, stem, write_atomic, write_json
 
 DIR = ".cutwillow"
 OLD_DIR = ".cutloom"      # what early test builds used; still read and added to where it exists
@@ -64,6 +65,41 @@ def videos(folder):
     return out
 
 
+def _about(folder, key):
+    _versions_dir(folder, key)      # checks the key
+    return os.path.join(_root(folder), "videos", key, "video.json")
+
+
+def project_folder(folder, key):
+    """Where this video's project files are now, or None. Saved relative to the video, so moving both together is fine."""
+    p = read_json(_about(folder, key)).get("project")
+    return os.path.normpath(os.path.join(folder, p)) if p else None
+
+
+def _remember_project(folder, key, project):
+    try:
+        rel = os.path.relpath(project, folder)
+    except ValueError:      # on another drive
+        rel = project
+    about = read_json(_about(folder, key))
+    if about.get("project") != rel:
+        write_json(_about(folder, key), {**about, "project": rel})
+
+
+def project_files(folder, v):
+    """The files kept with a version: [{path, size, mtime, sha256}], empty when only the video was kept."""
+    if not v.get("project"):
+        return []
+    try:
+        with open(object_path(folder, v["project"]["manifest"]), "rb") as f:
+            data = f.read()
+    except FileNotFoundError:
+        raise AppError(f"The list of project files for version {v['number']} is missing.")
+    if hashlib.sha256(data).hexdigest() != v["project"]["manifest"]:
+        raise AppError(f"The list of project files for version {v['number']} is damaged.")
+    return json.loads(data)["files"]
+
+
 def _unchanged(v, path):
     st = os.stat(path)
     return v["size"] == st.st_size and v["mtime"] == st.st_mtime_ns
@@ -78,30 +114,38 @@ def lookup(path):
         mine = [v for v in h["versions"] if v["file"].lower() == name.lower()]
         if mine and (best is None or mine[-1]["saved"] > best[0]):
             now = next((v["number"] for v in reversed(mine) if _unchanged(v, path)), None)
-            best = (mine[-1]["saved"], {**h, "current": now})
+            best = (mine[-1]["saved"], {**h, "current": now, "project": project_folder(folder, h["key"])})
     return best and best[1]
 
 
-def _store(folder, path):
-    """Copy the file into the store and return its sha256. The bytes are hashed as they are copied."""
-    before = os.stat(path)
+def _room(folder, size, what):
     free = shutil.disk_usage(folder).free
-    if free < before.st_size + SPARE:
-        raise AppError(f"Not enough disk space: this version needs {before.st_size / 1e9:.1f} GB and only {free / 1e9:.1f} GB is free.")
+    if free < size + SPARE:
+        raise AppError(f"Not enough disk space: {what} needs {size / 1e9:.1f} GB and only {free / 1e9:.1f} GB is free.")
+
+
+def _copy(src, dst):
+    """Copy a file and return the sha256 of what was copied."""
+    h = hashlib.sha256()
+    with open(src, "rb") as a, open(dst, "wb") as b:
+        while chunk := a.read(1 << 22):
+            h.update(chunk)
+            b.write(chunk)
+        b.flush()
+        os.fsync(b.fileno())
+    return h.hexdigest()
+
+
+def _store(folder, path):
+    """Copy the file into the store. -> (its sha256, its facts at that moment)"""
+    before = os.stat(path)
     os.makedirs(os.path.join(_root(folder), "objects"), exist_ok=True)
     tmp = os.path.join(_root(folder), "objects", f".tmp-{os.getpid()}-{time.time_ns()}")
-    h = hashlib.sha256()
     try:
-        with open(path, "rb") as src, open(tmp, "wb") as dst:
-            while chunk := src.read(1 << 22):
-                h.update(chunk)
-                dst.write(chunk)
-            dst.flush()
-            os.fsync(dst.fileno())
+        sha = _copy(path, tmp)
         after = os.stat(path)
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-            raise AppError("The video changed while it was being saved. Wait for the render to finish, then save again.")
-        sha = h.hexdigest()
+            raise AppError(f"{os.path.basename(path)} changed while it was being saved. Wait until nothing is writing to it, then save again.")
         obj = object_path(folder, sha)
         if not os.path.exists(obj):
             os.makedirs(os.path.dirname(obj), exist_ok=True)
@@ -110,6 +154,117 @@ def _store(folder, path):
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
+
+
+def _store_project(folder, project, before):
+    """Keep every project file. before: the previous version's files, so unchanged ones aren't read again."""
+    found, left = files_of.scan(project, skip=[_root(folder)])
+    old, out, new = {f["path"]: f for f in before}, [], []
+    for rel, full, st in found:
+        was = old.get(rel)
+        if was and (was["size"], was["mtime"]) == (st.st_size, st.st_mtime_ns) and os.path.exists(object_path(folder, was["sha256"])):
+            out.append(was)
+        elif files_of.has_secret(full, st.st_size):
+            left.append((rel, "it seems to contain a password or key"))
+        else:
+            new.append((rel, full, st))
+    _room(folder, sum(st.st_size for _, _, st in new), "keeping the project files")
+    for rel, full, _ in new:
+        sha, st = _store(folder, full)
+        out.append({"path": rel, "size": st.st_size, "mtime": st.st_mtime_ns, "sha256": sha})
+    out.sort(key=lambda f: f["path"])
+    data = json.dumps({"format": 1, "files": out}, ensure_ascii=False).encode("utf-8")
+    sha = hashlib.sha256(data).hexdigest()
+    if not os.path.exists(object_path(folder, sha)):
+        write_atomic(object_path(folder, sha), data)
+    now = {f["path"]: f["sha256"] for f in out}
+    diff = {"added": [p for p in now if p not in old], "changed": [p for p in now if p in old and old[p]["sha256"] != now[p]],
+            "removed": [p for p in old if p not in now]} if before else {}
+    return {"manifest": sha, "files": len(out), "bytes": sum(f["size"] for f in out),
+            "leftOut": [{"path": p, "why": w} for p, w in left[:200]],
+            "diff": {k: {"count": len(v), "paths": v[:20]} for k, v in diff.items() if v}}
+
+
+def _write_out(folder, v, dest):
+    """Write a version's project files and its video into a new folder. It appears complete or not at all."""
+    files = project_files(folder, v)
+    targets = [(files_of.safe_target(dest, f["path"]), f) for f in files]
+    if v.get("sha256") and not any(f["sha256"] == v["sha256"] for f in files):
+        targets.append((files_of.safe_target(dest, v["file"]), v))
+    parent, tmp = os.path.dirname(dest), f"{dest}.part-{time.time_ns()}"
+    _room(parent, sum(f["size"] for _, f in targets), "this copy")
+    try:
+        for target, f in targets:
+            t = os.path.join(tmp, os.path.relpath(target, dest))
+            os.makedirs(os.path.dirname(t), exist_ok=True)
+            obj = object_path(folder, f["sha256"])
+            if not os.path.exists(obj):
+                raise AppError(f"The saved copy of {os.path.basename(target)} is missing, so nothing was written.")
+            if _copy(obj, t) != f["sha256"]:
+                raise AppError(f"The saved copy of {os.path.basename(target)} is damaged, so nothing was written.")
+            os.utime(t, ns=(f["mtime"], f["mtime"]))
+        for attempt in range(8):      # antivirus or OneDrive can hold a new folder for a moment
+            try:
+                os.rename(tmp, dest)
+                break
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.2 * (attempt + 1))
+    finally:
+        if os.path.isdir(tmp):
+            shutil.rmtree(tmp, ignore_errors=True)
+    return next((t for t, f in targets if f["sha256"] == v.get("sha256")), dest)
+
+
+def _put_back(folder, old, home, now):
+    """Make the project folder's files match an old version. now: today's files, already kept in the store.
+    Newer files stay where they are. If anything goes wrong, every file goes back as it was."""
+    have = {f["path"]: f["sha256"] for f in now}
+    todo = [(files_of.safe_target(home, f["path"]), f) for f in project_files(folder, old)
+            if have.get(f["path"]) != f["sha256"] and f["sha256"] != old["sha256"]]      # the video itself comes back as a new file
+    _room(home, sum(f["size"] for _, f in todo), "bringing the project files back")
+    work, done = os.path.join(home, f".cutwillow-restore-{time.time_ns()}"), []
+    try:
+        for i, (target, f) in enumerate(todo):      # everything is copied and checked before the first file is replaced
+            if os.path.exists(target) and f["path"] not in have:
+                raise AppError(f"{target} is in the way, and Cutwillow keeps no copy of it. Move it, then try again.")
+            os.makedirs(work, exist_ok=True)
+            obj = object_path(folder, f["sha256"])
+            if not os.path.exists(obj) or _copy(obj, os.path.join(work, f"{i}.new")) != f["sha256"]:
+                raise AppError(f"The saved copy of {f['path']} is missing or damaged, so nothing was changed.")
+            os.utime(os.path.join(work, f"{i}.new"), ns=(f["mtime"], f["mtime"]))
+        try:
+            for i, (target, f) in enumerate(todo):
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                was = os.path.join(work, f"{i}.old")
+                if os.path.exists(target):
+                    os.replace(target, was)
+                done.append((target, was))
+                os.replace(os.path.join(work, f"{i}.new"), target)
+        except BaseException as e:
+            for target, was in reversed(done):
+                if os.path.exists(was):
+                    os.replace(was, target)
+                elif os.path.exists(target):
+                    os.remove(target)
+            if isinstance(e, PermissionError):
+                raise AppError(f"{e.filename} is open in another program, so nothing was changed. Close it, then try again.")
+            raise
+    finally:
+        if os.path.isdir(work):
+            shutil.rmtree(work, ignore_errors=True)
+    return [f["path"] for _, f in todo]
+
+
+def _beside(base, name):
+    """A new folder next to base, or inside it when base is a place like the Desktop."""
+    try:
+        files_of.check_folder(base)
+        base = os.path.dirname(base)
+    except AppError:
+        pass
+    return files_of.free_name(os.path.join(base, files_of.folder_name(name)))
 
 
 def _new_key(folder, title):
@@ -128,14 +283,19 @@ def _write(folder, key, record):
     write_json(path, record)
 
 
-def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=False, title=None, made_by=None):
-    """Keep this file as the next version. -> (key, version record)"""
+def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=False, title=None, made_by=None, project=None, extra=None):
+    """Keep this file as the next version. -> (key, version record)
+    project: the folder the video is made from. It is remembered; False keeps only the video this time."""
     path = os.path.abspath(path)
     if not is_video(path):
         raise AppError(f"Can't find a video at {path}")
     prompts = [p.strip() for p in prompts if p and p.strip()]
     changes = [c.strip() for c in changes if c and c.strip()]
+    if any(files_of.SECRET_TEXT.search(t.encode("utf-8", "replace")) for t in [*prompts, *changes, summary]):
+        raise AppError("The text seems to contain a password or key. Take it out, then save again.")
     folder = os.path.dirname(path)
+    if project:
+        project = files_of.check_folder(project)
     with lock(os.path.join(_root(folder), "lock"), wait=600):
         known = videos(folder)
         if video:
@@ -164,9 +324,19 @@ def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=
         if missing := wanted - set(found):
             raise AppError(f"No note with id {', '.join(sorted(missing))} on this video. Run the notes command to list them.")
 
+        if project is None and hist:
+            project = project_folder(folder, hist["key"])
+            if project and not os.path.isdir(project):
+                raise AppError(f"The project folder {project} isn't there any more. Say where it is with --project, or use --video-only.")
+        _room(folder, os.path.getsize(path), "this version")
         sha, st = _store(folder, path)
-        if past and past[-1]["sha256"] == sha:
-            raise AppError(f"Nothing changed: this file is the same as version {past[-1]['number']}.")
+        last = past[-1] if past else None
+        kept = None
+        if project:
+            before = next((v for v in reversed(past) if v.get("project")), None)
+            kept = _store_project(folder, project, project_files(folder, before) if before else [])
+        if last and last["sha256"] == sha and (not kept or (last.get("project") and not kept["diff"])):
+            raise AppError(f"Nothing changed: this file is the same as version {last['number']}.")
         if hist:
             key = hist["key"]
         else:
@@ -179,23 +349,25 @@ def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=
                   "saved": time.time(), "summary": summary.strip() or (prompts[0][:120] if prompts else "First version"),
                   "prompts": prompts, "changes": changes, "madeBy": made_by,
                   "resolved": [{"id": n["id"], "seconds": n.get("seconds"), "text": n["text"]} for _, n in found.values()],
-                  "file": os.path.basename(path), "size": st.st_size, "mtime": st.st_mtime_ns, "sha256": sha, **info}
+                  "file": os.path.basename(path), "size": st.st_size, "mtime": st.st_mtime_ns, "sha256": sha, **info, **({"project": kept} if kept else {}), **(extra or {})}
         _write(folder, key, record)
+        if project:
+            _remember_project(folder, key, project)
         for src in {s for s, _ in found.values()}:
             notes_mod.resolve(src, {i for i, (s, _) in found.items() if s == src}, record["number"])
         return key, record
 
 
 def restore(folder, key, number):
-    """Bring a version back as a new file, recorded as the next version. Existing files are left alone."""
+    """Bring a version back, recorded as the next version. The video comes back as a new file.
+    Project files go back to how they were; today's copies are kept in the record first (see rescue)."""
     with lock(os.path.join(_root(folder), "lock"), wait=600):
         old = version(folder, key, number)
         past = versions(folder, key)
         obj = object_path(folder, old["sha256"])
         if not os.path.exists(obj):
             raise AppError(f"The saved copy of version {number} is missing from {_root(folder)}.")
-        if shutil.disk_usage(folder).free < old["size"] + SPARE:
-            raise AppError("Not enough disk space to bring this version back.")
+        _room(folder, old["size"], "bringing this version back")
         n = past[-1]["number"] + 1
         base, ext = os.path.splitext(old["file"])
         base = re.sub(r" \(V\d+, from V\d+\)( \d+)?$", "", base)
@@ -203,14 +375,25 @@ def restore(folder, key, number):
         while os.path.exists(os.path.join(folder, name)):
             name, i = f"{base} (V{n}, from V{number}) {i}{ext}", i + 1
         dest, tmp = os.path.join(folder, name), os.path.join(_root(folder), f".restore-{time.time_ns()}")
-        h = hashlib.sha256()
+        home, extra = None, {}
         try:
-            with open(obj, "rb") as src, open(tmp, "wb") as dst:
-                while chunk := src.read(1 << 22):
-                    h.update(chunk)
-                    dst.write(chunk)
-            if h.hexdigest() != old["sha256"]:
+            if _copy(obj, tmp) != old["sha256"]:
                 raise AppError(f"The saved copy of version {number} is damaged, so it was not brought back.")
+            if old.get("project"):
+                home = project_folder(folder, key)
+                if home and os.path.isdir(home):
+                    latest = next(v for v in reversed(past) if v.get("project"))
+                    today = _store_project(folder, home, project_files(folder, latest))
+                    now = project_files(folder, {"number": n, "project": today})
+                    extra = {"project": {**old["project"], "diff": {}}, "putBack": _put_back(folder, old, home, now)}
+                    saved = {f["sha256"] for v in past for f in project_files(folder, v)}
+                    if any(f["path"] in extra["putBack"] and f["sha256"] not in saved for f in now):
+                        extra["replaced"] = today      # work that was in no version yet
+                else:
+                    home = _beside(folder, f"{os.path.basename(folder)} project")
+                    _write_out(folder, old, home)
+                    _remember_project(folder, key, home)
+                    extra = {"project": {**old["project"], "diff": {}}}
             os.rename(tmp, dest)
         finally:
             if os.path.exists(tmp):
@@ -218,28 +401,87 @@ def restore(folder, key, number):
         st = os.stat(dest)
         record = {**old, "number": n, "kind": "restore", "from": int(number), "saved": time.time(),
                   "summary": f"Back to V{number}: {old['summary']}"[:200], "prompts": [], "changes": [], "resolved": [],
-                  "madeBy": None, "file": name, "size": st.st_size, "mtime": st.st_mtime_ns}
+                  "madeBy": None, "file": name, "size": st.st_size, "mtime": st.st_mtime_ns, **extra}
+        record.pop("lineage", None)
         _write(folder, key, record)
-        return dest, record
+        return dest, {**record, "projectFolder": home}
+
+
+def rescue(folder, key, number):
+    """Unsaved project files that a restore replaced, written into a new folder."""
+    with lock(os.path.join(_root(folder), "lock"), wait=600):
+        v = version(folder, key, number)
+        if not v.get("replaced"):
+            raise AppError(f"Version {number} didn't replace any unsaved files.")
+        dest = _beside(project_folder(folder, key) or folder, f"Unsaved files from before V{number}")
+        return _write_out(folder, {"number": number, "project": v["replaced"]}, dest)
+
+
+def lineage(folder, key, number):
+    """How a version came to be: every request and change up to it, including those from before a fork."""
+    out = []
+    for v in versions(folder, key):
+        if v["number"] <= int(number):
+            out += v.get("lineage") or []
+            if v["prompts"] or v["changes"]:
+                out.append({k: v[k] for k in ("prompts", "changes", "summary")})
+    return out
+
+
+def fork(folder, key, number, to=None, title=None, made_by=None):
+    """Start a separate video from a version, in a new folder with its own history. -> (video path, key, record)"""
+    with lock(os.path.join(_root(folder), "lock"), wait=600):
+        old = version(folder, key, number)
+        source = next(h["title"] for h in videos(folder) if h["key"] == key)
+        title = (title or f"{source} remix").strip()
+        home = project_folder(folder, key) or folder
+        if to:
+            dest = os.path.abspath(to)
+            if os.path.exists(dest):
+                raise AppError(f"{dest} already exists. Choose a new folder, so nothing gets mixed up.")
+            if not os.path.isdir(os.path.dirname(dest)):
+                raise AppError(f"Can't find the folder {os.path.dirname(dest)}")
+            if old.get("project") and os.path.normcase(dest).startswith(os.path.normcase(home).rstrip("\\/") + os.sep):
+                raise AppError("Choose a place outside the original project folder, so the two stay separate.")
+        else:
+            dest = _beside(home, title)
+        path = _write_out(folder, old, dest)
+        story = lineage(folder, key, number)
+    try:
+        new_key, record = save(path, summary=f"Started from {source} V{number}", new=True, title=title, made_by=made_by,
+                               project=dest if old.get("project") else None,
+                               extra={"kind": "fork", "from": {"title": source, "key": key, "number": int(number), "folder": folder}, "lineage": story})
+    except BaseException:
+        shutil.rmtree(dest, ignore_errors=True)      # made a moment ago by this command
+        raise
+    return path, new_key, record
 
 
 def verify(folder):
     """Re-read every saved copy. -> list of problems, empty when all is well."""
     bad, seen = [], {}
+
+    def state(sha):
+        if sha not in seen:
+            try:
+                h = hashlib.sha256()
+                with open(object_path(folder, sha), "rb") as f:
+                    while chunk := f.read(1 << 22):
+                        h.update(chunk)
+                seen[sha] = None if h.hexdigest() == sha else "is damaged"
+            except FileNotFoundError:
+                seen[sha] = "is missing"
+        return seen[sha]
     for h in videos(folder):
         for v in h["versions"]:
-            sha = v["sha256"]
-            if sha not in seen:
-                try:
-                    with open(object_path(folder, sha), "rb") as f:
-                        d = hashlib.sha256()
-                        while chunk := f.read(1 << 22):
-                            d.update(chunk)
-                    seen[sha] = None if d.hexdigest() == sha else "is damaged"
-                except FileNotFoundError:
-                    seen[sha] = "is missing"
-            if seen[sha]:
-                bad.append(f"{h['title']} V{v['number']}: the saved copy {seen[sha]}")
+            name = f"{h['title']} V{v['number']}"
+            if state(v["sha256"]):
+                bad.append(f"{name}: the saved copy {state(v['sha256'])}")
+            try:
+                kept = project_files(folder, v) + (project_files(folder, {**v, "project": v["replaced"]}) if v.get("replaced") else [])
+                bad += [f"{name}: the saved copy of {f['path']} {state(f['sha256'])}" for f in kept if state(f["sha256"])]
+            except AppError as e:
+                bad.append(f"{name}: {e}")
     return bad
 
 

@@ -2,7 +2,7 @@
 import base64, contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, unittest, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cutwillow import cli, files, history, notes, server
+from cutwillow import cli, files, history, notes, project, server
 
 
 class Base(unittest.TestCase):
@@ -163,6 +163,135 @@ class History(Base):
         for bad in ("../x", "a/b", "..", "", "A"):
             with self.assertRaises(files.AppError):
                 history.versions(self.dir, bad)
+
+
+class Project(Base):
+    """A small project: a script, footage in a subfolder, and the finished video."""
+    def setUp(self):
+        super().setUp()
+        self.put("make.py", b"title = 'One'")
+        self.put("footage/clip.wav", b"sound")
+        self.v = self.video("Cut.mp4", b"render one")
+        self.key, self.v1 = history.save(self.v, project=self.dir)
+
+    def put(self, rel, data):
+        p = os.path.join(self.dir, *rel.split("/"))
+        files.write_atomic(p, data)
+        return p
+
+    def tree(self, d):
+        return {os.path.relpath(os.path.join(a, f), d).replace(os.sep, "/"): self.bytes(os.path.join(a, f))
+                for a, _, fs in os.walk(d) for f in fs if ".cutwillow" not in a and "Review Notes" not in a}
+
+    def second(self):
+        self.put("make.py", b"title = 'Two, longer'")
+        self.put("footage/new.wav", b"more sound")
+        return history.save(self.video("Cut 2.mp4", b"render two"), ["longer title"], video=self.key)[1]
+
+    def test_project_is_remembered_and_changes_are_listed(self):
+        self.assertEqual((self.v1["project"]["files"], self.v1["project"]["diff"]), (3, {}))
+        d = self.second()["project"]["diff"]
+        self.assertEqual((d["added"]["paths"], d["changed"]["paths"]), (["Cut 2.mp4", "footage/new.wav"], ["make.py"]))
+        self.assertNotIn("project", history.save(self.video("Cut 3.mp4", b"3"), ["x"], video=self.key, project=False)[1])
+
+    def test_unchanged_files_are_not_read_again(self):
+        with mock.patch.object(history, "_store", wraps=history._store) as copied:
+            self.second()
+        self.assertEqual(sorted(os.path.basename(c.args[1]) for c in copied.call_args_list), ["Cut 2.mp4", "Cut 2.mp4", "make.py", "new.wav"])
+
+    def test_same_video_with_changed_project_is_a_version(self):
+        with self.assertRaisesRegex(files.AppError, "Nothing changed"):
+            history.save(self.v, ["again"])
+        self.put("make.py", b"title = 'fixed'")
+        self.assertEqual(history.save(self.v, ["tidy the script"])[1]["number"], 2)
+
+    def test_keys_and_ignored_files_are_left_out(self):
+        self.put(".env", b"X=1")
+        self.put(".env.example", b"X=")
+        self.put("settings.json", b'{"api_key": "abcdefghij0123456789klmn"}')
+        self.put("node_modules/a.js", b"a")
+        self.put("renders/frame.png", b"p")
+        self.put("big.tmpdata", b"b")
+        self.put(".cutwillowignore", b"# mine\nrenders/\n*.tmpdata\n")
+        r = history.save(self.video("Cut 2.mp4", b"2"), ["x"], video=self.key)[1]
+        kept = {f["path"] for f in history.project_files(self.dir, r)}
+        self.assertEqual(kept, {".cutwillowignore", ".env.example", "Cut.mp4", "Cut 2.mp4", "footage/clip.wav", "make.py"})
+        self.assertEqual({x["path"] for x in r["project"]["leftOut"]}, {".env", "settings.json"})
+        with self.assertRaisesRegex(files.AppError, "password or key"):
+            history.save(self.v, ["use ghp_" + "a1" * 18], video=self.key)
+
+    def test_restore_puts_files_back_and_keeps_unsaved_work(self):
+        self.second()
+        self.put("make.py", b"unsaved work")
+        self.put(".env", b"mine")
+        dest, r = history.restore(self.dir, self.key, 1)
+        t = self.tree(self.dir)
+        self.assertEqual((self.bytes(dest), t["make.py"], t["footage/new.wav"], t[".env"], t["Cut 2.mp4"]),
+                         (b"render one", b"title = 'One'", b"more sound", b"mine", b"render two"))
+        self.assertEqual((r["number"], r["putBack"]), (3, ["make.py"]))
+        out = history.rescue(self.dir, self.key, 3)
+        self.assertEqual(self.bytes(os.path.join(out, "make.py")), b"unsaved work")
+        self.assertEqual(history.verify(self.dir), [])
+        history.restore(self.dir, self.key, 2)
+        self.assertEqual(self.tree(self.dir)["make.py"], b"title = 'Two, longer'")
+        self.assertNotIn("replaced", history.versions(self.dir, self.key)[-1])      # nothing unsaved this time
+        self.assertEqual([d for d in os.listdir(self.dir) if "restore" in d], [])
+
+    def test_failed_restore_changes_nothing(self):
+        self.put("a.txt", b"old a")
+        history.save(self.video("Cut 2.mp4", b"2"), ["x"], video=self.key)
+        self.put("a.txt", b"new a")
+        self.put("make.py", b"new make")
+        before, real, calls = self.tree(self.dir), os.replace, []
+
+        def stuck(a, b):
+            if os.path.basename(b) == "make.py" and a.endswith(".new"):
+                raise PermissionError(13, "in use", b)
+            return real(a, b)
+        with mock.patch("os.replace", stuck), self.assertRaisesRegex(files.AppError, "nothing was changed"):
+            history.restore(self.dir, self.key, 2)
+        self.assertEqual(self.tree(self.dir), before)
+        self.assertEqual(len(history.versions(self.dir, self.key)), 2)
+
+    def test_damaged_project_file_stops_a_restore(self):
+        self.second()
+        sha = next(f["sha256"] for f in history.project_files(self.dir, self.v1) if f["path"] == "make.py")
+        with open(history.object_path(self.dir, sha), "wb") as f:
+            f.write(b"bad")
+        self.assertIn("make.py is damaged", history.verify(self.dir)[0])
+        with self.assertRaisesRegex(files.AppError, "damaged"):
+            history.restore(self.dir, self.key, 1)
+        self.assertEqual(self.tree(self.dir)["make.py"], b"title = 'Two, longer'")
+
+    def test_fork_is_separate_and_complete(self):
+        self.second()
+        before = self.tree(self.dir)
+        path, key, r = history.fork(self.dir, self.key, 2, title="Summer: cut")
+        new = os.path.dirname(path)
+        self.assertEqual((os.path.basename(new), key, r["number"], r["kind"]), ("Summer cut", "summer-cut", 1, "fork"))
+        self.assertEqual({k: v for k, v in self.tree(new).items()}, before)
+        self.assertEqual(r["lineage"][0]["prompts"], ["longer title"])
+        files.write_atomic(os.path.join(new, "make.py"), "changed in the fork")
+        with open(os.path.join(new, "Next.mp4"), "wb") as f:
+            f.write(b"next")
+        history.save(os.path.join(new, "Next.mp4"), ["make it summer"], video=key)
+        self.assertEqual(self.tree(self.dir), before)
+        self.assertEqual(len(history.versions(self.dir, self.key)), 2)
+        self.assertEqual([x["prompts"] for x in history.lineage(new, key, 2)], [["longer title"], ["make it summer"]])
+        with self.assertRaisesRegex(files.AppError, "already exists"):
+            history.fork(self.dir, self.key, 1, to=new)
+        with self.assertRaisesRegex(files.AppError, "outside"):
+            history.fork(self.dir, self.key, 1, to=os.path.join(self.dir, "inside"))
+
+    def test_moved_project_and_odd_places(self):
+        with self.assertRaisesRegex(files.AppError, "much more than one"):
+            history.save(self.v, ["x"], project=os.path.expanduser("~"))
+        moved = self.dir + " moved"
+        os.rename(self.dir, moved)
+        self.assertEqual(history.project_folder(moved, self.key), moved)
+        for bad in ("../x", "/x", "C:/x", "a/../../x", "a\\b", ".git/config"):
+            with self.assertRaises(files.AppError):
+                project.safe_target(self.dir, bad)
 
 
 class Server(Base):
