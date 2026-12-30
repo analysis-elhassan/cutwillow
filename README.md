@@ -11,6 +11,7 @@ A willow can grow a whole new tree from one cutting. Your video can grow from an
 - **Notes on exact frames.** Pause, press `N`, write what's wrong. Draw an arrow, box or pen mark to show exactly where. A still is saved with each note.
 - **Every version kept.** Each one has its prompt, what changed, and which notes it fixed.
 - **See changes and notes under the video,** on one strip. Click one to jump there.
+- **Check what your assistant says it did.** Cutwillow compares each version with the one before. It tells you where a listed change can't be found, and what changed without being mentioned.
 - **Compare two versions** with a slider, side by side or by flipping, playing in step even after a cut.
 - **Undo just one change,** mark the best version, and say why another didn't work. It all goes into the next request.
 - **Go back any time.** An old video returns as a new file. If you keep the project files too, they go back to how they were, and today's copies are kept first.
@@ -32,8 +33,6 @@ Download [Cutwillow-Setup.exe](https://github.com/analysis-elhassan/cutwillow/re
 
 Windows may say "Windows protected your PC", because the installer isn't signed yet. You can compare its SHA-256 with the one on the [release page](../../releases/latest) before choosing **More info**, then **Run anyway**.
 
-Optional: with [ffmpeg](https://ffmpeg.org/download.html) installed, the frame-step keys move by exactly one frame at any frame rate.
-
 ### Or run it from the code
 
 With Python 3.10 or newer, and nothing else to install:
@@ -43,6 +42,10 @@ With Python 3.10 or newer, and nothing else to install:
 For the **Talk** button, also run this once. It fetches the free speech tool (about 65 MB) from its authors and checks it:
 
     python packaging/get_speech.py
+
+Checking changes needs [FFmpeg](https://ffmpeg.org/download.html). If you don't have it, this fetches it for Cutwillow (about 80 MB):
+
+    python packaging/get_ffmpeg.py
 
 ## How it works
 
@@ -75,6 +78,7 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 | `guide` | Explains the workflow to an assistant |
 | `notes "video.mp4"` | Lists open notes, their stills and what was drawn on them |
 | `save "new.mp4" --video <key> --prompt "..."` | Keeps a video as the next version |
+| `check "folder" <key>` | Compares the newest version with the one before: did the listed changes happen? |
 | `save ... --made "..."` | Adds how it was made: assistant, model and settings |
 | `save ... --project "folder"` | Keeps the project files too (remembered next time) |
 | `log "folder"` | Lists versions, newest first |
@@ -83,6 +87,10 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 | `library` | Lists saved requests and templates; also `add`, `use` and `remove` |
 | `setup "folder"` | Teaches the assistants in a project to save versions |
 | `verify "folder"` | Checks that every saved copy is intact |
+
+### What the check can and can't tell
+
+It compares the picture and the loudness of the sound, four times a second, on your computer. So it can say that something changed at a moment, not whether the change is right or good. It can miss very small changes, and it doesn't check a change without a time. A one-hour video takes a few minutes.
 
 ## Where your things are
 
@@ -110,5 +118,7 @@ Ideas, bug reports and code are welcome. Start with [CONTRIBUTING.md](CONTRIBUTI
 [MIT](LICENSE). Use it, change it and share it.
 
 Cutwillow is an independent project. The idea of version control for AI-edited video was inspired by [v2](https://github.com/agentnativeinc/v2); no code is shared with it.
+
+Cutwillow uses FFmpeg, licensed under the LGPL version 3, as a separate program. Its [source code](https://github.com/FFmpeg/FFmpeg/tree/7adfbe40dc) is also attached to each release.
 
 The Talk button uses whisper.cpp and OpenAI's Whisper model, both MIT. See [THIRD-PARTY.md](THIRD-PARTY.md).

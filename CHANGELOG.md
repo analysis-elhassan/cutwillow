@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Cutwillow now checks your assistant's list of changes against the video. Under each change it says whether a change was seen or heard there, and whether the length matches. It also points out what changed without being mentioned.
+- Look: compares such a moment with the version before.
+- `check` does the same for assistants, and the guide asks them to run it after saving.
+- FFmpeg comes with the app. Nothing to install for exact frame steps.
+- Times from ten minutes on no longer break onto two lines.
+
 ## 0.4.0
 
 - New window: versions as a tree with pictures, changes and notes on one strip under the video, and the story of each version beside it.

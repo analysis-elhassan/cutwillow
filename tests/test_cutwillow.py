@@ -1,8 +1,8 @@
-"""Run: python -m unittest discover -s tests   (needs ffmpeg only for the frame-rate test)"""
-import base64, contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, unittest, urllib.error, urllib.parse, urllib.request
+"""Run: python -m unittest discover -s tests   (the tests that compare videos need ffmpeg)"""
+import base64, contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cutwillow import cli, files, history, library, notes, project, server, setup, talk
+from cutwillow import check, cli, files, history, library, notes, project, server, setup, talk
 from cutwillow.files import AppError
 
 
@@ -541,6 +541,77 @@ class Server(Base):
         self.assertEqual(self.ask("/still", path=v, file="../secret.txt")[0], 404)
 
 
+FILMS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cutwillow", "sample")
+
+
+@unittest.skipUnless(files.tool("ffmpeg") and files.tool("ffprobe"), "ffmpeg is not installed")
+class Check(Base):
+    def film(self, n):
+        return os.path.join(FILMS, f"{n}.mp4")
+
+    def states(self, old, new, *changes):
+        r = check.compare(old, new, [history.parse_change(c) for c in changes])
+        return [c["state"] for c in r["changes"]], r["extra"]
+
+    def test_true_changes_are_found(self):
+        self.assertEqual(self.states(self.film(1), self.film(2), "0:00-0:03 bigger title", "0:09 cut 3s: slow part", "softer"), (["seen", "length", "none"], []))
+        self.assertEqual(self.states(self.film(2), self.film(3), "0:00-0:11 warmer colors", "0:03-0:06 caption"), (["seen", "seen"], []))
+
+    def test_a_made_up_change_and_a_change_left_out(self):
+        states, extra = self.states(self.film(1), self.film(2), "0:05-0:07 new shot of the boat", "0:09 cut 3s: slow part")
+        self.assertEqual((states, [(x["kind"], x["start"]) for x in extra]), (["unseen", "length"], [("picture", 0)]))
+        self.assertLess(abs(extra[0]["end"] - 3), 0.6)
+
+    def test_lengths(self):
+        self.assertEqual(self.states(self.film(2), self.film(2), "0:09 cut 3s: slow part"), (["off"], []))
+        states, extra = self.states(self.film(1), self.film(2), "0:00-0:03 bigger title")
+        self.assertEqual((states, extra[0]["kind"], extra[0]["seconds"], len(extra)), (["seen"], "length", -3, 1))
+        self.assertLess(abs(extra[0]["start"] - 9), 1.1)
+
+    def make(self, name, *options):
+        p = os.path.join(self.dir, name)
+        subprocess.run([files.tool("ffmpeg"), "-v", "error", *options, "-t", "8", p], check=True)
+        return p
+
+    def test_sound_counts_and_a_smaller_slower_copy_is_the_same_video(self):
+        a = self.make("a.mp4", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30", "-f", "lavfi", "-i", "sine=300:r=48000", "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p")
+        loud = self.make("loud.mp4", "-i", a, "-af", "volume=3:enable='between(t,2,5)'", "-c:v", "copy")
+        self.assertEqual(self.states(a, loud, "0:02-0:05 voice louder", "0:06-0:07 voice louder"), (["seen", "unseen"], []))
+        self.assertEqual([x["kind"] for x in self.states(a, loud)[1]], ["sound"])
+        self.assertEqual(self.states(a, self.make("small.mp4", "-i", a, "-r", "24", "-s", "426x240", "-c:v", "mpeg4", "-q:v", "9")), ([], []))
+
+    def test_the_answer_is_kept_and_reaches_the_window_and_the_assistant(self):
+        v = os.path.join(self.dir, "Film 2.mp4")
+        shutil.copy(self.film(1), os.path.join(self.dir, "Film.mp4"))
+        shutil.copy(self.film(2), v)
+        history.save(os.path.join(self.dir, "Film.mp4"), new=True)
+        history.save(v, video="film", prompts=["x"], changes=["0:05-0:07 new shot"])
+        q = check.Queue()
+        self.assertEqual(q.ask(self.dir, "film", 1), {"state": "none"})
+        self.assertEqual(q.ask(self.dir, "film", 2), {"state": "working"})
+        end = time.time() + 60
+        while (r := q.ask(self.dir, "film", 2))["state"] == "working" and time.time() < end:
+            time.sleep(0.1)
+        self.assertEqual((r["state"], r["against"], r["changes"]), ("done", 1, [{"state": "unseen"}]))
+        with mock.patch.object(check, "compare", side_effect=AssertionError("compared twice")), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["check", self.dir, "film"]), 0)
+        self.assertIn("NO CHANGE FOUND: 0:05-0:07 new shot", out.getvalue())
+        self.assertEqual(history.verify(self.dir), [])
+
+    def test_what_cannot_be_compared_says_so(self):
+        a, b = self.video("Rev 1.mp4"), self.video("Rev 2.mp4", b"two")
+        history.save(a, new=True)
+        history.save(b, video="rev-1", prompts=["x"])
+        with self.assertRaisesRegex(AppError, "can't be read"):
+            check.check(self.dir, "rev-1", 2)
+        with self.assertRaisesRegex(AppError, "no earlier version"):
+            check.check(self.dir, "rev-1", 1)
+        history.restore(self.dir, "rev-1", 1)
+        self.assertEqual(check.Queue().ask(self.dir, "rev-1", 3), {"state": "none"})      # the same video again
+        with mock.patch.object(check, "tool", return_value=None):
+            self.assertEqual(check.Queue().ask(self.dir, "rev-1", 2), {"state": "none"})
+
+
 class Commands(Base):
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -588,10 +659,10 @@ class Commands(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("cutwillow.pyw", r.stdout)
 
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg is not installed")
+    @unittest.skipUnless(files.tool("ffmpeg") and files.tool("ffprobe"), "ffmpeg is not installed")
     def test_frame_rate(self):
         p = os.path.join(self.dir, "t.mp4")
-        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:r=24:d=1", p], check=True)
+        subprocess.run([files.tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:r=24:d=1", "-c:v", "mpeg4", p], check=True)
         self.assertEqual(files.probe(p)["fps"], 24)
 
 

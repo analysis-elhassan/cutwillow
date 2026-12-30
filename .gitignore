@@ -19,3 +19,5 @@ session.json
 
 # The speech tool behind the Talk button; get it with python packaging/get_speech.py
 cutwillow/speech/
+# FFmpeg; get it with python packaging/get_ffmpeg.py
+cutwillow/ffmpeg/

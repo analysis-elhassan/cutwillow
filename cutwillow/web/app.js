@@ -107,12 +107,55 @@ function drifts(from, to) {
   return !!(v.duration && a.duration) && Math.abs(v.duration - a.duration - told) > 0.5;
 }
 
-/* Changes to show: those of one version, or everything between the two being compared. */
+/* Changes to show: those of one version, or everything between the two being compared. extra: found in the video, but not listed. */
 function changes() {
-  const x = me();
-  if (!cmp) return (x?.edits || []).map((e, i) => ({ ...e, by: x, i, undo: x.undo.includes(i) }));
-  return between(ver(cmp.a), x).down.flatMap(y => y.edits.map(e => e.start === undefined ? { ...e, by: y }
-    : { ...e, by: y, start: moveTime(y, x, e.start), end: moveTime(y, x, e.end) }));
+  const x = me(), of = y => [...y.edits.map((e, i) => ({ ...e, by: y, i, undo: !cmp && y.undo.includes(i), found: checked(y)?.changes[i] })), ...extras(y)];
+  if (!cmp) return x ? of(x) : [];
+  return between(ver(cmp.a), x).down.flatMap(y => of(y).map(e => e.start === undefined ? e : { ...e, start: moveTime(y, x, e.start), end: moveTime(y, x, e.end) }));
+}
+
+/* ---------- does the video agree with the list? The helper compares each version with the one before it ---------- */
+const checks = new Map(), checkId = y => info.folder + "\n" + info.history.key + "\n" + y.number;
+const checked = y => { const c = checks.get(checkId(y)); return c?.state === "done" ? c : null; };
+function extras(y) {
+  const c = checked(y), untimed = y.edits.some(e => e.start === undefined);
+  return (c?.extra || []).map(e => ({ ...e, by: y, extra: true, untimed,
+    label: e.kind === "length" ? `The video is ${count(Math.abs(e.seconds), "second")} ${e.seconds < 0 ? "shorter" : "longer"}` : `The ${e.kind} changed here` }));
+}
+let checking = false;
+async function askChecks() {      // one question at a time, until every version on screen has its answer
+  if (checking) return;
+  checking = true;
+  try {
+    for (;;) {
+      const shown = !info?.history || !me() ? [] : cmp ? between(ver(cmp.a), me()).down : [me()];
+      const y = shown.find(y => { const c = checks.get(checkId(y)); return !c || c.state === "working"; });
+      if (!y) break;
+      const id = checkId(y), was = checks.get(id)?.state, c = await call("api/check", { path: info.path, key: info.history.key, n: y.number });
+      checks.set(id, c);
+      if (c.state !== was) { renderStrip(); renderStory(); }
+      if (c.state === "working") await new Promise(r => setTimeout(r, 1000));
+    }
+  } catch { /* asked again the next time something is drawn */ }
+  checking = false;
+}
+const NOTE = "Cutwillow compared the picture and sound with the version before. It can miss very small changes, and it can't tell whether a change is good.";
+function finding(e) {      // the small line under a change: what the video says about it
+  const say = (text, kind) => el("small", { className: "found " + kind, textContent: text, title: NOTE });
+  if (e.extra) return say(e.untimed ? "Not listed with a time" : "Your assistant didn't mention it", "new");
+  const c = e.found;
+  if (!c || c.state === "none") return null;
+  if (c.state === "seen") return say(c.kind === "sound" ? "Change heard here" : "Change seen here", "yes");
+  if (c.state === "unseen") return say("No change seen here", "no");
+  const by = Math.abs(c.total), whole = by < 0.05 ? "the video is as long as before" : `the whole video is ${count(by, "second")} ${c.total < 0 ? "shorter" : "longer"}`;
+  return c.state === "length" ? say("Length matches: " + whole.replace("the whole video is ", ""), "yes") : say("Length doesn't match: " + whole, "no");
+}
+/* Where something changed that nobody mentioned: show it next to the older version. */
+function look(e) {
+  const x = e.by, at = e.start === undefined ? 0 : (e.start + Math.min(e.end, e.start + 4)) / 2;
+  cancelNote(); v.pause(); sel = null; flipped = false; old = null; cmp = { a: parent(x).number, b: x.number };
+  render(); load(at + 0.02);
+  if (v.readyState) seek(at + 0.02);
 }
 const fixedNote = e => e.note && e.by.resolved.find(n => n.id === e.note);
 
@@ -223,7 +266,7 @@ $("focusBtn").onclick = togglePanels;
 
 /* ---------- drawing the page ---------- */
 function render() {
-  renderTop(); renderTree(); renderCompare(); renderStrip(); renderStory(); renderTray(); showInk();
+  renderTop(); renderTree(); renderCompare(); renderStrip(); renderStory(); renderTray(); showInk(); askChecks();
 }
 
 /* The tree: newest on top. The line of the newest version is the trunk; what was left behind when going back, and separate
@@ -318,7 +361,7 @@ function renderStrip() {
     let r = ends.findIndex(x => x <= from + 1e-6);
     if (r < 0) r = ends.length;
     ends[r] = to;
-    const b = el("button", { className: "chg" + (e.undo ? " off" : e.shift < 0 ? " cut" : ""), textContent: capital(e.label), title: `${short(e.start)} ${e.label}`, onclick: () => go(e.start) });
+    const b = el("button", { className: "chg" + (e.extra ? " new" : e.undo ? " off" : e.shift < 0 ? " cut" : ""), textContent: e.extra ? "Not mentioned" : capital(e.label), title: `${short(e.start)} ${e.label}`, onclick: () => go(e.start) });
     b.dataset.a = e.start; b.dataset.b = e.end;
     b.style.left = share(from) + "%"; b.style.width = `calc(${share(to) - share(from)}% - 2px)`; b.style.top = 3 + r * 29 + "px";
     return b;
@@ -344,7 +387,9 @@ new ResizeObserver(() => { if (info && $("rows").clientWidth !== stripWidth) { s
 
 /* ---------- the story: what was asked, what changed, what is still open ---------- */
 function changeRow(e) {
-  if (cmp || !canWrite()) return changeLine(e);
+  if (cmp) return changeLine(e);
+  if (e.extra) return el("div", { className: "cr" }, changeLine(e), el("button", { className: "u", textContent: "Look", title: "Compare this moment with the version before", ariaLabel: `Look: ${e.label} at ${short(e.start ?? 0)}`, onclick: () => look(e) }));
+  if (!canWrite()) return changeLine(e);
   const b = el("button", { className: "u", textContent: e.undo ? "Keep it" : "Undo", title: e.undo ? "" : "Asks your assistant to undo only this change", onclick: () => setMark(e.by, { undo: e.undo ? e.by.undo.filter(i => i !== e.i) : [...e.by.undo, e.i] }) });
   b.ariaLabel = `${b.textContent}: ${e.label}`;
   return el("div", { className: "cr" + (e.undo ? " off" : "") }, changeLine(e), b);
@@ -361,9 +406,9 @@ function verdict(x) {
   return [el("div", { className: "acts verdict" }, one("best", "Best so far"), one("bad", "Didn't work"), x !== all().at(-1) || !x.live ? line("Bring it back", () => bringBack(x)) : null), why];
 }
 function changeLine(e) {
-  const fix = fixedNote(e), extra = [fix ? el("small", { textContent: "Fixes your note: " + fix.text }) : null, cmp ? el("small", { textContent: "Changed in V" + e.by.number }) : null];
-  if (e.start === undefined) return el("div", { className: "row still" }, el("time", { textContent: "–", title: "No time given" }), el("span", {}, capital(e.label), el("small", { textContent: "No time given" }), ...extra));
-  const b = el("button", { className: "row" + (e.shift < 0 ? " cutr" : ""), onclick: () => go(e.start) }, el("time", { textContent: short(e.start) }), el("span", {}, capital(e.label), ...extra));
+  const fix = fixedNote(e), extra = [finding(e), fix ? el("small", { textContent: "Fixes your note: " + fix.text }) : null, cmp ? el("small", { textContent: "Changed in V" + e.by.number }) : null];
+  if (e.start === undefined) return el("div", { className: "row still" }, el("time", { textContent: "–", title: "No time given" }), el("span", {}, capital(e.label), e.extra ? null : el("small", { textContent: "No time given" }), ...extra.filter(Boolean)));
+  const b = el("button", { className: "row" + (e.shift < 0 ? " cutr" : ""), onclick: () => go(e.start) }, el("time", { textContent: short(e.start) }), el("span", {}, capital(e.label), ...extra.filter(Boolean)));
   b.dataset.a = e.start; b.dataset.b = e.end;
   return b;
 }
@@ -383,7 +428,7 @@ function renderStory() {
   const head = t => out.push(el("h3", { textContent: t }));
   if (cmp) {
     const o = ver(cmp.a), left = between(o, x).up, diff = x.duration && o.duration ? Math.round((x.duration - o.duration) * 10) / 10 : null;
-    out.push(el("h2", { textContent: `V${o.number} to V${x.number}` }), el("p", { className: "meta", textContent: count(list.length, "change") + (diff === null ? "" : diff ? `, ${count(Math.abs(diff), "second")} ${diff < 0 ? "shorter" : "longer"}` : ", same length") }));
+    out.push(el("h2", { textContent: `V${o.number} to V${x.number}` }), el("p", { className: "meta", textContent: count(list.filter(e => !e.extra).length, "change") + (diff === null ? "" : diff ? `, ${count(Math.abs(diff), "second")} ${diff < 0 ? "shorter" : "longer"}` : ", same length") }));
     out.push(el("div", { className: "acts" }, line("Bring back V" + o.number, () => bringBack(o))));
     if (left.length) out.push(el("p", { className: "meta", textContent: `V${x.number} doesn't build on ${left.map(y => "V" + y.number).reverse().join(", ")}, so those changes aren't in it.` }));
   } else if (x) {
@@ -397,7 +442,11 @@ function renderStory() {
     if (y.prompts.length) head(cmp ? `You asked for V${y.number}` : "You asked");
     out.push(...y.prompts.map(p => el("p", { className: "ask", textContent: p })));
   }
+  const busy = (cmp ? between(ver(cmp.a), x).down : x ? [x] : []).map(y => checks.get(checkId(y))), more = busy.reduce((s, c) => s + (c?.more || 0), 0);
   if (list.length) { head("What changed"); out.push(...list.filter(e => e.start === undefined).map(changeRow), ...list.filter(e => e.start !== undefined).sort((p, q) => p.start - q.start).map(changeRow)); }
+  if (busy.some(c => c?.state === "working")) out.push(el("p", { className: "meta", role: "status", textContent: "Checking this list against the video. A long video takes a few minutes; you can keep working." }));
+  else if (busy.some(c => c?.state === "failed")) out.push(el("p", { className: "meta", textContent: busy.find(c => c?.state === "failed").why }));
+  if (more) out.push(el("p", { className: "meta", textContent: `And ${more} more places that weren't mentioned.` }));
   if (!cmp && x) {
     const rest = x.resolved.filter(n => !x.edits.some(e => e.note === n.id));
     if (rest.length) { head("Notes this version fixed"); out.push(...rest.map(n => el("div", { className: "row still n" }, el("time", { textContent: short(n.seconds || 0), title: "The time in the earlier version" }), el("span", { textContent: n.text })))); }

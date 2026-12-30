@@ -5,6 +5,7 @@
   videos/<key>/forks/<id>.json     one file per separate video that was started from this one
   videos/<key>/marks.json          what the person thinks of each version: best, bad and why, changes to undo
   thumbs/<sha256>.jpg              a small picture of each version, made again when missing
+  videos/<key>/checks/0002.json    whether the video agrees with the list of changes; made again when missing
   videos/<key>/versions/0001.json  one file per version: what was asked, what changed, which object
 
 A version can also keep the project files it was made from. They are listed in a "manifest", which is itself an object.

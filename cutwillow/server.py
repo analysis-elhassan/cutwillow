@@ -1,7 +1,7 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, history, library, notes, project, sample, setup, talk
+from . import APP_NAME, VERSION, check, history, library, notes, project, sample, setup, talk
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -114,6 +114,7 @@ class App(ThreadingHTTPServer):
         self.busy = 0
         self.busy_lock = threading.Lock()
         self.pick_lock = threading.Lock()
+        self.checks = check.Queue()
 
     @property
     def port(self):
@@ -253,6 +254,8 @@ class Handler(BaseHTTPRequestHandler):
                                     "leftOut": [{"path": a, "why": b} for a, b in left[:50]], "assistant": setup.is_set_up(d)})
         if path == "/api/probe":
             return self.reply(200, probe(self.video(q)))
+        if path == "/api/check":
+            return self.reply(200, self.server.checks.ask(os.path.dirname(self.video(q)), q["key"], int(q["n"])))
         if path == "/media":
             return self.file(self.video(q))
         if path == "/version":
