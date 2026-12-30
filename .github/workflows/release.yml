@@ -1,0 +1,36 @@
+# Push a tag such as v0.3.0: this tests, builds the installer, and makes a DRAFT release for a person to publish.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m unittest discover -s tests
+      - name: Build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = python -c "from cutwillow import VERSION; print(VERSION)"
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME but the code says $version." }
+          python -m pip install pyinstaller==6.22.3
+          python -m PyInstaller --noconfirm packaging/cutwillow.spec
+          if ($LASTEXITCODE) { throw 'PyInstaller failed' }
+          python packaging/check_app.py dist/Cutwillow
+          if ($LASTEXITCODE) { throw 'The built app failed its check' }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" packaging\installer.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+          $hash = (Get-FileHash dist\Cutwillow-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Cutwillow-Setup.exe" | Out-File -Encoding ascii dist\SHA256SUMS.txt
+      - name: Draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME dist/Cutwillow-Setup.exe dist/SHA256SUMS.txt --draft --title "Cutwillow $env:GITHUB_REF_NAME" --notes-file CHANGELOG.md
