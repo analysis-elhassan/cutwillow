@@ -9,6 +9,7 @@ In PowerShell, put & and a space in front of each command below.
 
 1. Read the open notes:      {cmd} notes "<video>"
    Each note has a time, an id and a still of that moment. Look at the still.
+   If the person drew on it, the arrow, box or pen mark shows exactly what they mean.
 2. Make the edit and render to a NEW file in the same folder. Don't overwrite the old video.
 3. Keep it as the next version, one --change per thing you did and one --resolves per note you fixed:
      {cmd} save "<new video>" --video <key> --prompt "<the person's request, word for word>" \\
@@ -79,6 +80,8 @@ def run(args):
             print(f"[{'x' if n.get('done') else ' '}] {n['id']}  {clock(n.get('seconds'))}  {n['text']}")
             if n.get("frame"):
                 print(f"      still: {os.path.join(notes.folder(path), n['frame'])}")
+            for m in notes.marks(n):
+                print(f"      drawn: {m}")
         if not found:
             print("No open notes.")
     elif args.cmd == "save":

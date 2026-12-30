@@ -62,6 +62,7 @@ function play(version) {
   v.playbackRate = 1; $("slow").textContent = "Speed 1×";
   $("banner").hidden = !version;
   $("noteBtn").disabled = $("saveNote").disabled = !!version;
+  for (const t of tools) t.disabled = !!version;
   if (version) { cancelNote(); $("bannerText").textContent = `Watching V${version.number}. Notes go on the current file.`; }
   render();
 }
@@ -191,16 +192,18 @@ $("slow").onclick = () => {
 function startNote() {
   if (!info || old) return;
   $("tabNotes").click();
-  v.pause(); pendingAt = v.currentTime;
+  v.pause();
+  if (!shapes.length) pendingAt = v.currentTime;      // a drawing belongs to the frame it was made on
   $("noteAt").textContent = fmt(pendingAt);
   $("noteText").focus();
 }
-function cancelNote() { pendingAt = null; $("noteText").value = ""; tick(); }
+function cancelNote() { pendingAt = null; $("noteText").value = ""; shapes = []; setTool(null); tick(); }
 
 async function grabFrame() {
   if (!v.videoWidth) return null;
   const w = Math.min(960, v.videoWidth), c = el("canvas", { width: w, height: Math.round(v.videoHeight * w / v.videoWidth) });
   c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  paint(c, shapes);
   return c.toDataURL("image/jpeg", 0.85).split(",")[1];
 }
 async function noteAct(what, body) {
@@ -210,18 +213,96 @@ async function noteAct(what, body) {
 let savingNote = false;
 async function saveNote() {
   const text = $("noteText").value.trim();
-  if (!info || old || !text || savingNote) return;
+  if (!info || old || savingNote) return;
+  if (!text) { $("noteText").focus(); return status("Write what should change, then save."); }
   savingNote = true;
   try {
     const at = pendingAt ?? v.currentTime;
     v.pause();
     if (Math.abs(v.currentTime - at) > 0.02) { const done = new Promise(r => v.addEventListener("seeked", r, { once: true })); v.currentTime = at; await done; }
-    if (await noteAct("add", { text, seconds: at, duration: v.duration || null, frame: await grabFrame() })) { cancelNote(); status("Note saved."); }
+    if (await noteAct("add", { text, seconds: at, duration: v.duration || null, frame: await grabFrame(), drawing: shapes })) { cancelNote(); status("Note saved."); }
   } finally { savingNote = false; }
 }
 $("noteBtn").onclick = startNote;
 $("saveNote").onclick = saveNote;
 $("cancelNote").onclick = cancelNote;
+
+/* ---------- drawing on the frame ---------- */
+const tools = [...$("draw").querySelectorAll("[data-tool]")], ink = $("ink");
+let tool = null, lastTool = "box", shapes = [], live = null;      // points are fractions of the picture, 0 to 1
+
+function paint(c, list) {
+  const g = c.getContext("2d"), wide = Math.max(3, c.width * 0.005);
+  g.lineCap = g.lineJoin = "round";
+  for (const { tool, points } of list) {
+    const p = points.map(([x, y]) => [x * c.width, y * c.height]), [x1, y1] = p[0], [x2, y2] = p.at(-1);
+    g.beginPath();
+    if (tool === "box") g.rect(x1, y1, x2 - x1, y2 - y1);
+    else {
+      p.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+      if (tool === "arrow") {
+        const way = Math.atan2(y2 - y1, x2 - x1), head = Math.min(wide * 6, Math.hypot(x2 - x1, y2 - y1) * 0.6);
+        for (const side of [-0.5, 0.5]) { g.moveTo(x2, y2); g.lineTo(x2 - head * Math.cos(way + side), y2 - head * Math.sin(way + side)); }
+      }
+    }
+    g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = wide * 2; g.stroke();      // dark edge: readable on any picture
+    g.strokeStyle = "#ff3b5c"; g.lineWidth = wide; g.stroke();
+  }
+}
+/* Put the drawing exactly over the picture, and only while its own frame is showing. */
+function showInk() {
+  const here = v.paused && pendingAt !== null && Math.abs(v.currentTime - pendingAt) < 0.02;
+  ink.hidden = !v.videoWidth || !here || !(tool || shapes.length);
+  ink.classList.toggle("idle", !tool);
+  v.controls = ink.hidden || !tool;
+  $("undo").disabled = !shapes.length;
+  if (ink.hidden) return;
+  const scale = Math.min(v.clientWidth / v.videoWidth, v.clientHeight / v.videoHeight), w = v.videoWidth * scale, h = v.videoHeight * scale;
+  Object.assign(ink.style, { width: w + "px", height: h + "px", left: v.offsetLeft + (v.clientWidth - w) / 2 + "px", top: v.offsetTop + (v.clientHeight - h) / 2 + "px" });
+  ink.width = Math.round(w * devicePixelRatio); ink.height = Math.round(h * devicePixelRatio);
+  paint(ink, live ? [...shapes, live] : shapes);
+}
+function setTool(t) {
+  tool = t; live = null;
+  if (t) lastTool = t;
+  for (const x of tools) x.setAttribute("aria-pressed", x.dataset.tool === t);
+  showInk();
+}
+function draw(t) {
+  if (!info || old) return;
+  if (!v.videoWidth) return status("There is no picture to draw on yet.");
+  const putAway = tool === t && !ink.hidden;      // away from its frame, the same button comes back to the drawing
+  startNote();
+  if (Math.abs(v.currentTime - pendingAt) > 0.02) v.currentTime = pendingAt;
+  setTool(putAway ? null : t);
+}
+function undo() { shapes.pop(); showInk(); }
+for (const x of tools) x.onclick = () => draw(x.dataset.tool);
+$("undo").onclick = undo;
+
+const spot = e => { const r = ink.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height].map(n => Math.min(1, Math.max(0, n))); };
+ink.onpointerdown = e => {
+  if (e.button || !tool) return;
+  e.preventDefault(); ink.setPointerCapture(e.pointerId);
+  live = { tool, points: [spot(e), spot(e)] };
+};
+ink.onpointermove = e => {
+  if (!live) return;
+  const at = spot(e), last = live.points.at(-1);
+  if (live.tool !== "pen") live.points[1] = at;
+  else if (Math.hypot(at[0] - last[0], at[1] - last[1]) > 0.003) live.points.push(at);
+  showInk();
+};
+ink.onpointerup = () => {
+  if (!live) return;
+  const xs = live.points.map(p => p[0]), ys = live.points.map(p => p[1]), done = live;
+  live = null;
+  if (Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 0.01) shapes.push(done);      // a plain click isn't a mark
+  showInk(); $("noteText").focus();
+};
+ink.onpointercancel = () => { live = null; showInk(); };
+for (const x of ["seeked", "play", "pause", "loadedmetadata"]) v.addEventListener(x, showInk);
+new ResizeObserver(showInk).observe(v);
 
 /* ---------- versions ---------- */
 $("saveVersionBtn").onclick = () => {
@@ -317,7 +398,7 @@ $("askBtn").onclick = () => {
   if (!open.length) return status("There are no open notes on this video yet.");
   copy(`Please make a new version of "${info.name}" in "${info.folder}".
 Apply these ${open.length} open note(s). Stills are in "${info.notesFolder}".
-${open.map(n => `- ${fmt(n.seconds)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}`).join("\n")}
+${open.map(n => `- ${fmt(n.seconds)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}${n.drawing ? " (I drew on the still to show where)" : ""}`).join("\n")}
 
 Render to a new file in the same folder and don't overwrite the original. Then keep it as a version with Cutwillow.
 Run this first for the exact commands (in PowerShell, put & in front): ${info.command} guide
@@ -327,17 +408,18 @@ ${h ? `This video's history key is "${h.key}".` : "This video has no history yet
 /* ---------- keyboard ---------- */
 document.addEventListener("keydown", e => {
   if (document.querySelector("dialog[open]")) return;
+  const k = e.key.toLowerCase();
   if (/^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName)) {
     if (e.target.id === "noteText") {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveNote(); }
-      if (e.key === "Escape") { cancelNote(); e.target.blur(); }
+      if (e.key === "Escape") { if (tool) setTool(null); else { cancelNote(); e.target.blur(); } }
+      if (k === "z" && (e.ctrlKey || e.metaKey) && !e.target.value && shapes.length) { e.preventDefault(); undo(); }
     }
     return;
   }
-  const k = e.key.toLowerCase();
   if (k === "o" && e.ctrlKey) { e.preventDefault(); return pick(); }
   if (!info || e.ctrlKey || e.altKey || e.metaKey) return;
-  const does = { n: startNote, " ": toggle, arrowleft: () => jump(-5), arrowright: () => jump(5),
+  const does = { n: startNote, d: () => draw(lastTool), " ": toggle, arrowleft: () => jump(-5), arrowright: () => jump(5),
     ",": () => step(-1), ".": () => step(1) }[k];
   if (does && !(k === " " && e.target.tagName === "BUTTON")) { e.preventDefault(); does(); }
 });

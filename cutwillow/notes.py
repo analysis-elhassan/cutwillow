@@ -4,6 +4,7 @@ import base64, os, re, time, uuid
 from .files import AppError, clock, lock, read_json, stem, write_atomic, write_json
 
 DIR = "Review Notes"
+TOOLS = ("arrow", "box", "pen")
 
 
 def folder(video):
@@ -37,6 +38,30 @@ def load(video):
         return [], True
 
 
+def clean_drawing(shapes):
+    """Points are fractions of the picture (0 to 1), so they fit the video at any size."""
+    out = []
+    for s in (shapes or [])[:100]:
+        points = [[round(min(1.0, max(0.0, float(c))), 4) for c in (x, y)] for x, y in s["points"][:2000]]
+        if s["tool"] not in TOOLS or len(points) < 2:
+            raise AppError("That drawing can't be saved.")
+        out.append({"tool": s["tool"], "points": points})
+    return out
+
+
+def marks(note):
+    """The drawing in words, for an assistant that needs exact places or can't see the still."""
+    out = []
+    for s in note.get("drawing") or []:
+        xs, ys = ([round(p[i] * 100) for p in s["points"]] for i in (0, 1))
+        if s["tool"] == "arrow":
+            out.append(f"arrow pointing at {xs[-1]}% from the left, {ys[-1]}% from the top")
+        else:
+            name = "box" if s["tool"] == "box" else "pen mark"
+            out.append(f"{name} from {min(xs)}% to {max(xs)}% across, {min(ys)}% to {max(ys)}% down")
+    return out
+
+
 def _markdown(video, notes, duration):
     left = sum(not n.get("done") for n in notes)
     lines = [f"# Review notes: {os.path.basename(video)}", "", f"Video file: `{video}`",
@@ -47,6 +72,8 @@ def _markdown(video, notes, duration):
         line = f"- [{'x' if n.get('done') else ' '}] **{clock(n.get('seconds'))}** ({n.get('seconds')}s, id `{n['id']}`): {text}"
         if n.get("frame"):
             line += f" (still: `{n['frame']}`)"
+        if n.get("drawing"):
+            line += f" (drawn on the still: {'; '.join(marks(n))})"
         if n.get("fixedIn"):
             line += f" (fixed in V{n['fixedIn']})"
         lines.append(line)
@@ -80,10 +107,11 @@ def _find(notes, note_id):
     raise AppError("That note isn't there any more.")
 
 
-def add(video, text, seconds, frame=None, duration=None):
+def add(video, text, seconds, frame=None, duration=None, drawing=None):
     text = (text or "").strip()
     if not text:
         raise AppError("Write something in the note first.")
+    drawing = clean_drawing(drawing)
     seconds = round(max(0.0, float(seconds)), 3)
     note = {"id": uuid.uuid4().hex[:8], "seconds": seconds, "time": clock(seconds), "text": text, "done": False,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "frame": None}
@@ -93,6 +121,8 @@ def add(video, text, seconds, frame=None, duration=None):
             name += f" ({note['id']})"
         write_atomic(os.path.join(folder(video), name + ".jpg"), base64.b64decode(frame))
         note["frame"] = name + ".jpg"
+    if drawing:
+        note["drawing"] = drawing
     return change(video, lambda notes: notes.append(note), duration)
 
 

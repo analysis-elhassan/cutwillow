@@ -62,6 +62,19 @@ class Notes(Base):
         [t.join() for t in ts]
         self.assertEqual(len(notes.load(v)[0]), 12)
 
+    def test_a_drawing_reaches_the_assistant_in_words(self):
+        v = self.video()
+        n = notes.add(v, "too small", 1, drawing=[{"tool": "box", "points": [[0.8, 0.5], [0.25, -3]]},
+                                                  {"tool": "arrow", "points": [[0, 0], [0.5, 0.123456]]}])[0]
+        self.assertEqual(n["drawing"][0]["points"], [[0.8, 0.5], [0.25, 0]])
+        self.assertEqual(notes.marks(n), ["box from 25% to 80% across, 0% to 50% down", "arrow pointing at 50% from the left, 12% from the top"])
+        md = self.bytes(os.path.join(self.dir, "Review Notes", "Cut - notes.md")).decode()
+        self.assertIn("(drawn on the still: box from 25%", md)
+        self.assertNotIn("drawing", notes.add(v, "plain", 2)[1])
+        with self.assertRaises(files.AppError):
+            notes.add(v, "x", 1, drawing=[{"tool": "stamp", "points": [[0, 0], [1, 1]]}])
+        self.assertEqual(len(notes.load(v)[0]), 2)
+
     def test_clock_rounds_into_the_next_minute(self):
         self.assertEqual([files.clock(x) for x in (0, 9.94, 59.96, 61.2)], ["0:00.0", "0:09.9", "1:00.0", "1:01.2"])
 

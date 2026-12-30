@@ -8,7 +8,7 @@ You ask an AI assistant to edit a video. It gives you a new file, then another, 
 
 A willow can grow a whole new tree from one cutting. Your video can grow from any version, too.
 
-- **Notes on exact frames.** Pause, press `N`, write what's wrong. A still is saved with each note.
+- **Notes on exact frames.** Pause, press `N`, write what's wrong. Draw an arrow, box or pen mark to show exactly where. A still is saved with each note.
 - **Every version kept.** Each one has its prompt, what changed, and which notes it fixed.
 - **Compare two versions** side by side, playing together.
 - **Go back any time.** An old version returns as a new file. Nothing is overwritten.
@@ -40,7 +40,7 @@ With Python 3.10 or newer, and nothing else to install:
 ## How it works
 
 1. Open a video and press **Save as version**. That's V1.
-2. Pause where something is wrong, press **N**, and write a note.
+2. Pause where something is wrong, press **N**, and write a note. Press **D** to draw on the frame.
 3. Press **Ask for a new version** and paste the message into your assistant.
 4. Your assistant renders a new file and saves it as V2, naming the notes it fixed. The window updates by itself.
 5. **Compare versions**, or **Bring back** an earlier one.
@@ -52,7 +52,7 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 | Command | What it does |
 |---|---|
 | `guide` | Explains the workflow to an assistant |
-| `notes "video.mp4"` | Lists open notes and their stills |
+| `notes "video.mp4"` | Lists open notes, their stills and what was drawn on them |
 | `save "new.mp4" --video <key> --prompt "..."` | Keeps a video as the next version |
 | `log "folder"` | Lists versions, newest first |
 | `restore "folder" <key> 1` | Brings version 1 back as a new file |

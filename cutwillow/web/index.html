@@ -23,6 +23,7 @@
     <div id="banner" hidden><span id="bannerText"></span><button id="backBtn">Back to the current file</button></div>
     <div id="videoWrap">
       <video id="v" controls hidden></video>
+      <canvas id="ink" hidden></canvas>
       <div id="empty">Drag a video into this window,<br>or click the button below.<br><button class="gold big" id="pickBtn2">Open video</button></div>
     </div>
     <div id="bar" title="Click to jump. Yellow marks are your notes."><div class="fill" id="fill"></div></div>
@@ -44,8 +45,15 @@
       <div id="compose">
         <label for="noteText">New note at <b id="noteAt">0:00.0</b></label>
         <textarea id="noteText" placeholder="Press Win+H and talk, or type your idea…"></textarea>
+        <div class="controls" id="draw" role="group" aria-label="Draw on the frame">
+          <span>Draw:</span>
+          <button data-tool="arrow" aria-pressed="false">Arrow</button>
+          <button data-tool="box" aria-pressed="false">Box</button>
+          <button data-tool="pen" aria-pressed="false">Pen</button>
+          <button id="undo" disabled title="Remove the last mark">Undo</button>
+        </div>
         <div class="controls"><button class="gold" id="saveNote">Save note (Ctrl+Enter)</button><button id="cancelNote">Cancel</button></div>
-        <div class="hint"><kbd>N</kbd> note &nbsp; <kbd>Space</kbd> play/pause &nbsp; <kbd>←</kbd><kbd>→</kbd> 5s &nbsp; <kbd>,</kbd><kbd>.</kbd> one frame</div>
+        <div class="hint"><kbd>N</kbd> note &nbsp; <kbd>D</kbd> draw &nbsp; <kbd>Space</kbd> play/pause &nbsp; <kbd>←</kbd><kbd>→</kbd> 5s &nbsp; <kbd>,</kbd><kbd>.</kbd> one frame</div>
       </div>
       <div id="notes" class="scroll"></div>
     </div>

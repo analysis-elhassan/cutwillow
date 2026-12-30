@@ -245,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
         b = json.loads(self.rfile.read(n) or b"{}")
         p = self.video(q)
         if path == "/api/note/add":
-            notes.add(p, b.get("text"), b.get("seconds") or 0, b.get("frame"), b.get("duration"))
+            notes.add(p, b.get("text"), b.get("seconds") or 0, b.get("frame"), b.get("duration"), b.get("drawing"))
         elif path == "/api/note/update":
             notes.update(p, b["id"], b.get("text"), b.get("done"))
         elif path == "/api/note/delete":

@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- Draw arrows, boxes and pen marks on a frame. They are saved on the note's still, and described in words for the assistant.
+
 ## 0.3.0
 
 First public release.
