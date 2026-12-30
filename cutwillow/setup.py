@@ -13,6 +13,7 @@ Cutwillow keeps a version of the video after every change, with the request that
 - Before editing, run `{cmd} guide` once and follow it (in PowerShell, put `&` in front).
 - Render to a new file. Never overwrite an earlier video.
 - After each render the person asked for, save it as a version with their request word for word, what changed, and the notes it fixes.
+- Don't suggest or add music on your own.
 - To undo or go back, bring back an earlier version with Cutwillow instead of rebuilding it by hand.
 <!-- cutwillow:end -->
 """

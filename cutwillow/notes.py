@@ -62,6 +62,11 @@ def marks(note):
     return out
 
 
+def exists(video):
+    """Notes outlive their video: an old render may be deleted while its notes are still open."""
+    return os.path.isfile(os.path.join(folder(video), _base(video) + ".json"))
+
+
 def _markdown(video, notes, duration):
     left = sum(not n.get("done") for n in notes)
     lines = [f"# Review notes: {os.path.basename(video)}", "", f"Video file: `{video}`",
@@ -114,7 +119,7 @@ def add(video, text, seconds, frame=None, duration=None, drawing=None):
     drawing = clean_drawing(drawing)
     seconds = round(max(0.0, float(seconds)), 3)
     note = {"id": uuid.uuid4().hex[:8], "seconds": seconds, "time": clock(seconds), "text": text, "done": False,
-            "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "frame": None}
+            "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "at": time.time(), "frame": None}
     if frame:
         name = f"{_base(video)[:-len(' - notes')]} - {clock(seconds).replace(':', 'm')}s"
         if os.path.exists(os.path.join(folder(video), name + ".jpg")):

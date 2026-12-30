@@ -144,6 +144,24 @@ class History(Base):
         del r["edits"]      # as 0.3.0 saved it
         self.assertEqual(history.edits(r)[0]["start"], 2)
 
+    def test_open_notes_follow_the_line_of_versions(self):
+        a = self.video("Cut.mp4")
+        history.save(a)
+        one = notes.add(a, "on V1, fixed", 1)[0]["id"]
+        two = notes.add(a, "on V1, open", 2)[-1]["id"]
+        history.save(self.video("Cut.mp4", b"two"), ["x"], resolves=[one])      # the same file is now V2
+        three = notes.add(a, "on V2", 3)[-1]["id"]
+        c = self.video("Rev 3.mp4", b"three")
+        history.save(c, ["y"], video="cut")
+        where = lambda: {n["id"]: n["version"] for n in history.placed_notes(self.dir, history.versions(self.dir, "cut"))}
+        self.assertEqual(where(), {one: 1, two: 1, three: 2})
+        self.assertEqual({n["id"] for n in history.carried(c)}, {two, three})
+        back, _ = history.restore(self.dir, "cut", 1)
+        self.assertEqual(history.chain(history.versions(self.dir, "cut"), 4), [4, 1])
+        self.assertEqual({n["id"] for n in history.carried(back)}, {two})      # V2's note isn't about this one
+        os.remove(a)
+        self.assertEqual({n["id"] for n in history.carried(c)}, {two, three})
+
     def test_damaged_saved_copy_is_found_and_not_restored(self):
         v = self.video()
         key, r = history.save(v)
@@ -427,6 +445,24 @@ class Server(Base):
         code, body = self.ask("/api/version/save", {"prompts": ["x"]}, path=w)
         self.assertEqual((code, "Nothing changed" in json.loads(body)["error"]), (400, True))
 
+    def test_thumbnails_and_notes_of_earlier_versions(self):
+        v = self.video("Rev 1.mp4")
+        self.ask("/api/version/save", {"new": True}, path=v)
+        n = json.loads(self.ask("/api/note/add", {"text": "fix", "seconds": 1}, path=v)[1])["notes"][0]
+        w = self.video("Rev 2.mp4", b"two")
+        h = json.loads(self.ask("/api/version/save", {"video": "rev-1", "prompts": ["x"]}, path=w)[1])["history"]
+        self.assertEqual([(x["live"], x["thumb"]) for x in h["versions"]], [(True, False)] * 2)
+        self.assertEqual((h["notes"][0]["version"], h["origin"]), (1, None))
+        self.assertEqual(self.ask("/thumb", path=w, key="rev-1", n=1)[0], 404)
+        jpg = b"\xff\xd8small"
+        self.assertEqual(self.ask("/api/version/thumb", {"key": "rev-1", "number": 1, "frame": base64.b64encode(jpg).decode()}, path=w)[0], 200)
+        self.assertEqual(self.ask("/thumb", path=w, key="rev-1", n=1), (200, jpg))
+        self.assertEqual(self.ask("/api/version/thumb", {"key": "rev-1", "number": 1, "frame": base64.b64encode(b"<html>").decode()}, path=w)[0], 400)
+        os.remove(v)
+        d = json.loads(self.ask("/api/note/update", {"id": n["id"], "done": True, "on": v}, path=w)[1])
+        self.assertEqual((d["path"], d["history"]["notes"][0]["done"], d["history"]["versions"][0]["live"]), (w, True, False))
+        self.assertEqual(self.ask("/api/note/delete", {"id": n["id"], "on": os.path.join(self.dir, "secret.txt")}, path=w)[0], 400)
+
     def test_project_fork_and_library_routes(self):
         files.write_atomic(os.path.join(self.dir, "make.py"), "one")
         v = self.video()
@@ -457,6 +493,11 @@ class Commands(Base):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(list(args))
         return code, out.getvalue() + err.getvalue()
+
+    def test_music_is_never_suggested(self):
+        from cutwillow import cli, setup
+        for text in (cli.GUIDE, setup.TEXT):
+            self.assertIn("Don't suggest or add music on your own.", text)
 
     def test_assistant_workflow(self):
         a = self.video("Rev 1.mp4")

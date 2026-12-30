@@ -1,5 +1,5 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
-import json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
+import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import APP_NAME, VERSION, history, library, notes, project, setup
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
@@ -81,8 +81,16 @@ def describe(path):
             items.append({"name": n, "path": os.path.join(folder, n), "notes": len(found), "open": sum(not x.get("done") for x in found)})
     mine, damaged = notes.load(path)
     mine_history = history.lookup(path)
-    for v in mine_history["versions"] if mine_history else []:
-        v["edits"] = history.edits(v)      # also for versions saved before places were kept
+    if mine_history:
+        past = mine_history["versions"]
+        last = {v["file"].lower(): v["number"] for v in past}
+        for v in past:
+            v["edits"] = history.edits(v)      # also for versions saved before places were kept
+            v["thumb"] = os.path.isfile(history.thumb_path(folder, v["sha256"]))
+            f = os.path.join(folder, v["file"])      # is that file still this version?
+            v["live"] = last[v["file"].lower()] == v["number"] and os.path.isfile(f) and history._unchanged(v, f)
+        mine_history["notes"] = history.placed_notes(folder, past)
+        mine_history["origin"] = history.origin(past)
     all_videos = history.videos(folder)
     st = os.stat(path)
     return {"path": path, "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
@@ -196,6 +204,12 @@ class Handler(BaseHTTPRequestHandler):
             raise AppError("That video can't be found.")
         return os.path.normpath(p)
 
+    def noted(self, p):
+        """A video with notes. The video itself may be gone; its open notes still count."""
+        if p and os.path.isabs(p) and VIDEO.search(p) and (os.path.isfile(p) or notes.exists(p)):
+            return os.path.normpath(p)
+        raise AppError("Those notes can't be found.")
+
     def get(self, path, q):
         if path == "/":
             return self.file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
@@ -239,8 +253,13 @@ class Handler(BaseHTTPRequestHandler):
             if not os.path.isfile(obj):
                 raise AppError("The saved copy of this version is missing.")
             return self.file(obj, mimetypes.guess_type(v["file"])[0] or "video/mp4")
+        if path == "/thumb":
+            folder = os.path.dirname(self.video(q))
+            f = history.thumb_path(folder, history.version(folder, q["key"], int(q["n"]))["sha256"])
+            if os.path.isfile(f):
+                return self.file(f, "image/jpeg")
         if path == "/still":
-            p, name = self.video(q), q.get("file", "")
+            p, name = self.noted(q.get("path")), q.get("file", "")
             f = os.path.join(notes.folder(p), name)
             if re.fullmatch(r'[^\\/:*?"<>|]+\.jpg', name, re.I) and os.path.isfile(f):
                 return self.file(f, "image/jpeg")
@@ -266,9 +285,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/note/add":
             notes.add(p, b.get("text"), b.get("seconds") or 0, b.get("frame"), b.get("duration"), b.get("drawing"))
         elif path == "/api/note/update":
-            notes.update(p, b["id"], b.get("text"), b.get("done"))
+            notes.update(self.noted(b.get("on") or p), b["id"], b.get("text"), b.get("done"))
         elif path == "/api/note/delete":
-            notes.delete(p, b["id"])
+            notes.delete(self.noted(b.get("on") or p), b["id"])
+        elif path == "/api/version/thumb":
+            folder, data = os.path.dirname(p), base64.b64decode(b["frame"])
+            if not data.startswith(b"\xff\xd8") or len(data) > 200_000:
+                raise AppError("That isn't a small picture.")
+            write_atomic(history.thumb_path(folder, history.version(folder, b["key"], int(b["number"]))["sha256"]), data)
+            return self.reply(200, {"ok": True})
         elif path == "/api/version/save":
             history.save(p, prompts=b.get("prompts") or [], summary=b.get("summary") or "", resolves=b.get("resolves") or [],
                          video=b.get("video"), new=bool(b.get("new")), title=b.get("title"), made_by="You", project=b.get("project"))

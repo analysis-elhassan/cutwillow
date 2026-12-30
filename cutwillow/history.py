@@ -3,11 +3,12 @@
   objects/ab/<sha256>              every saved file once, named by its contents
   videos/<key>/video.json          title of the video, and where its project files are
   videos/<key>/forks/<id>.json     one file per separate video that was started from this one
+  thumbs/<sha256>.jpg              a small picture of each version, made again when missing
   videos/<key>/versions/0001.json  one file per version: what was asked, what changed, which object
 
 A version can also keep the project files it was made from. They are listed in a "manifest", which is itself an object.
 A version is never changed after it is written. Only restore replaces files of yours, and it keeps today's copies first."""
-import contextlib, hashlib, json, os, re, shutil, time, uuid
+import contextlib, datetime, hashlib, json, os, re, shutil, time, uuid
 from . import notes as notes_mod, project as files_of
 from .files import AppError, clock, is_video, lock, probe, read_json, same_path, stem, write_atomic, write_json
 
@@ -157,8 +158,74 @@ def forks(folder, key):
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError):      # one bad link must not hide the video
             f = read_json(os.path.join(d, name))
             home = os.path.normpath(os.path.join(folder, f["path"]))
-            out.append({**f, "folder": home, "missing": not os.path.isfile(_about(home, f["key"]))})
+            missing = not os.path.isfile(_about(home, f["key"]))
+            out.append({**f, "folder": home, "missing": missing, "video": None if missing else newest_file(home, f["key"])})
     return sorted(out, key=lambda f: f["saved"])
+
+
+def chain(past, number):
+    """A version and everything it was built on, newest first. After going back to V1, V2 is no longer part of it."""
+    by, out = {v["number"]: v for v in past}, []
+    while number in by and number not in out:
+        out.append(number)
+        number = by[number]["from"] if by[number]["kind"] == "restore" else number - 1
+    return out
+
+
+def _made(n):
+    if n.get("at"):
+        return n["at"]
+    try:
+        return datetime.datetime.strptime(n["created"], "%Y-%m-%dT%H:%M:%S%z").timestamp() + 1
+    except (KeyError, TypeError, ValueError):
+        return 0
+
+
+def placed_notes(folder, past):
+    """Every note on this video, each with the version it was written on. One file can have been several versions."""
+    out = []
+    for name in dict.fromkeys(v["file"] for v in past):
+        mine = [v for v in past if v["file"] == name]
+        for n in notes_mod.load(os.path.join(folder, name))[0]:
+            on = [v["number"] for v in mine if v["saved"] <= _made(n) and v["number"] < n.get("fixedIn", 1e9)]
+            out.append({**n, "file": name, "version": on[-1] if on else mine[0]["number"]})
+    return out
+
+
+def carried(path):
+    """Notes from earlier versions that are still open."""
+    folder, h = os.path.dirname(path), lookup(path)
+    if not h:
+        return []
+    now = h["current"] or [v["number"] for v in h["versions"] if v["file"].lower() == os.path.basename(path).lower()][-1]
+    line = chain(h["versions"], now)
+    return [n for n in placed_notes(folder, h["versions"])
+            if n["version"] in line and not n.get("done") and n["file"].lower() != os.path.basename(path).lower()]
+
+
+def newest_file(folder, key):
+    """The newest version that is still a file in the folder, to open that video."""
+    for v in reversed(versions(folder, key)):
+        p = os.path.join(folder, v["file"])
+        if os.path.isfile(p):
+            return p
+
+
+def origin(past):
+    """For a video that was started from another one: what it came from, and whether that is still there."""
+    src = past[0].get("from") if past and past[0]["kind"] == "fork" else None
+    if not src:
+        return None
+    try:
+        video = newest_file(src["folder"], src["key"])
+    except (AppError, OSError):
+        video = None
+    return {"title": src["title"], "number": src["number"], "video": video}
+
+
+def thumb_path(folder, sha):
+    object_path(folder, sha)      # checks the name
+    return os.path.join(_root(folder), "thumbs", f"{sha}.jpg")
 
 
 def _unchanged(v, path):

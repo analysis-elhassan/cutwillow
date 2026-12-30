@@ -10,6 +10,7 @@ In PowerShell, put & and a space in front of each command below.
 1. Read the open notes:      {cmd} notes "<video>"
    Each note has a time, an id and a still of that moment. Look at the still.
    If the person drew on it, the arrow, box or pen mark shows exactly what they mean.
+   Notes from earlier versions that are still open are listed too, with the version they were written on.
 2. Make the edit and render to a NEW file in the same folder. Don't overwrite the old video.
 3. Keep it as the next version, one --change per thing you did and one --resolves per note you fixed:
      {cmd} save "<new video>" --video <key> --prompt "<the person's request, word for word>" \\
@@ -21,6 +22,8 @@ In PowerShell, put & and a space in front of each command below.
    Add --project "<folder>" to keep the files it is made from (code, footage, sound). It is remembered after the first
    time, and every version can then be edited again. Keys and passwords are left out: tell the person what was.
 4. Tell the person which notes you did not fix, and why.
+
+Don't suggest or add music on your own. Leave the sound as it is unless the person asks for a change.
 
 To go back:  {cmd} restore "<video's folder>" <key> <number>   (the video comes back as a new file, project files in place)
 To try another direction without touching this video:  {cmd} fork "<video's folder>" <key> <number> --title "<name>"
@@ -135,9 +138,10 @@ def run(args):
         found, damaged = notes.load(path)
         if damaged:
             raise AppError(f"The notes file for {os.path.basename(path)} can't be read. It is in {notes.folder(path)}.")
-        found = [n for n in found if args.all or not n.get("done")]
+        found = [n for n in found if args.all or not n.get("done")] + history.carried(path)
         for n in found:
-            print(f"[{'x' if n.get('done') else ' '}] {n['id']}  {clock(n.get('seconds'))}  {n['text']}")
+            on = f"  (written on V{n['version']}, time is in that version)" if n.get("version") else ""
+            print(f"[{'x' if n.get('done') else ' '}] {n['id']}  {clock(n.get('seconds'))}  {n['text']}{on}")
             if n.get("frame"):
                 print(f"      still: {os.path.join(notes.folder(path), n['frame'])}")
             for m in notes.marks(n):
