@@ -162,6 +162,26 @@ class History(Base):
         os.remove(a)
         self.assertEqual({n["id"] for n in history.carried(c)}, {two, three})
 
+    def test_marks_and_undo_requests(self):
+        a = self.video("Cut.mp4")
+        history.save(a)
+        b = self.video("Rev 2.mp4", b"two")
+        history.save(b, ["x"], changes=["0:01 bigger title", "0:02 warmer"], video="cut", made="Some assistant, title 138")
+        history.mark(self.dir, "cut", 1, "best")
+        history.mark(self.dir, "cut", 1, "bad", "too  slow")
+        history.mark(self.dir, "cut", 2, "best", "ignored", [1, 1, 9, "x"])
+        self.assertEqual(history.marks(self.dir, "cut"), {1: {"mark": "bad", "why": "too slow", "undo": []}, 2: {"mark": "best", "why": "", "undo": [1]}})
+        self.assertEqual(history.wishes(b), (["0:02 warmer"], [(1, "too slow")]))
+        self.assertEqual(history.versions(self.dir, "cut")[1]["made"], "Some assistant, title 138")
+        history.mark(self.dir, "cut", 1, "best")      # only one version is the best
+        self.assertEqual([m["mark"] for m in history.marks(self.dir, "cut").values()], ["best", None])
+        for bad in (dict(mark="good"), dict(mark="bad", why="sk-" + "a1B2" * 12)):
+            with self.assertRaises(files.AppError):
+                history.mark(self.dir, "cut", 1, **bad)
+        with open(history._marks_path(self.dir, "cut"), "w") as f:
+            f.write("{broken")
+        self.assertEqual(history.marks(self.dir, "cut"), {})
+
     def test_damaged_saved_copy_is_found_and_not_restored(self):
         v = self.video()
         key, r = history.save(v)
@@ -450,6 +470,8 @@ class Server(Base):
         self.ask("/api/version/save", {"new": True}, path=v)
         n = json.loads(self.ask("/api/note/add", {"text": "fix", "seconds": 1}, path=v)[1])["notes"][0]
         w = self.video("Rev 2.mp4", b"two")
+        d = json.loads(self.ask("/api/open", path=w)[1])
+        self.assertEqual((d["history"], [x["id"] for x in d["histories"][0]["open"]]), (None, [n["id"]]))
         h = json.loads(self.ask("/api/version/save", {"video": "rev-1", "prompts": ["x"]}, path=w)[1])["history"]
         self.assertEqual([(x["live"], x["thumb"]) for x in h["versions"]], [(True, False)] * 2)
         self.assertEqual((h["notes"][0]["version"], h["origin"]), (1, None))
@@ -458,6 +480,8 @@ class Server(Base):
         self.assertEqual(self.ask("/api/version/thumb", {"key": "rev-1", "number": 1, "frame": base64.b64encode(jpg).decode()}, path=w)[0], 200)
         self.assertEqual(self.ask("/thumb", path=w, key="rev-1", n=1), (200, jpg))
         self.assertEqual(self.ask("/api/version/thumb", {"key": "rev-1", "number": 1, "frame": base64.b64encode(b"<html>").decode()}, path=w)[0], 400)
+        h = json.loads(self.ask("/api/version/mark", {"key": "rev-1", "number": 1, "mark": "bad", "why": "dull"}, path=w)[1])["history"]
+        self.assertEqual([(x["mark"], x["why"], x["undo"]) for x in h["versions"]], [("bad", "dull", []), (None, "", [])])
         os.remove(v)
         d = json.loads(self.ask("/api/note/update", {"id": n["id"], "done": True, "on": v}, path=w)[1])
         self.assertEqual((d["path"], d["history"]["notes"][0]["done"], d["history"]["versions"][0]["live"]), (w, True, False))

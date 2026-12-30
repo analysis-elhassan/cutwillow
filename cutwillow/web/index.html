@@ -10,61 +10,81 @@
 <body>
 <div id="drop">Drop the video to open it</div>
 <header>
-  <h1><img src="icon.svg" alt="">Cutwillow</h1>
-  <button class="gold" id="pickBtn">Open video</button>
-  <button id="saveVersionBtn" hidden>Save as version</button>
-  <button id="compareBtn" hidden>Compare versions</button>
-  <button id="askBtn" hidden title="Copies a message to paste into Claude or another assistant">Ask for a new version</button>
-  <button id="libraryBtn">Library</button>
-  <span id="status" role="status">Private: everything stays on this computer.</span>
+  <h1><img src="icon.svg" alt=""><span>Cutwillow</span></h1>
+  <div id="nameWrap" hidden>
+    <button id="nameBtn" aria-haspopup="true" aria-expanded="false" aria-controls="menu"><span id="name"></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></button>
+    <div id="menu" hidden></div>
+  </div>
+  <div class="sp"></div>
+  <div class="seg" id="mode" role="group" aria-label="View" hidden><button id="mWatch" aria-pressed="true">Watch</button><button id="mCompare" aria-pressed="false">Compare</button></div>
+  <div class="sp"></div>
+  <span class="priv">Private, on this computer</span>
+  <button class="gold" id="saveVersionBtn" hidden>Save as version</button>
+  <button class="line" id="libraryBtn">Saved requests</button>
+  <button class="line" id="focusBtn" aria-pressed="false" hidden>Hide panels (F)</button>
 </header>
-<main>
-  <nav id="list" aria-label="Videos in this folder"></nav>
+
+<div id="empty">
+  <h2>Tell your assistant exactly what to fix in a video</h2>
+  <ol>
+    <li><b>Mark what's wrong</b>Pause the video, write a note, and draw on the picture if it helps.</li>
+    <li><b>Copy one request</b>Your notes become a message. Paste it into Claude or another assistant.</li>
+    <li><b>Compare what comes back</b>Every version is kept with what you asked for, so you can always go back.</li>
+  </ol>
+  <button class="gold big" id="pickBtn">Open a video</button>
+  <p>Or drop a video anywhere in this window. Nothing leaves your computer.</p>
+  <div id="recent"></div>
+</div>
+
+<main hidden>
+  <nav id="rail" aria-label="Versions">
+    <input id="search" type="search" placeholder="Search your requests" aria-label="Search your requests">
+    <div id="tree"></div>
+    <div id="stored"></div>
+  </nav>
   <section id="stage">
-    <div id="banner" hidden><span id="bannerText"></span><button id="backBtn">Back to the current file</button></div>
-    <div id="videoWrap">
-      <video id="v" controls hidden></video>
-      <canvas id="ink" hidden></canvas>
-      <div id="empty">Drag a video into this window,<br>or click the button below.<br><button class="gold big" id="pickBtn2">Open video</button></div>
+    <div id="cmpbar" hidden>
+      <select id="selA" aria-label="Older version"></select><span>with</span><select id="selB" aria-label="Newer version"></select>
+      <div class="seg" id="how" role="group" aria-label="Compare as"><button data-how="wipe">Slider</button><button data-how="side">Side by side</button><button data-how="flip">Flip (X)</button></div>
+      <span id="drift" hidden>These may drift apart after a cut</span>
     </div>
-    <div id="bar" title="Click to jump. Yellow marks are your notes."><div class="fill" id="fill"></div></div>
-    <div class="controls">
-      <button id="playBtn">Play / Pause</button>
-      <button id="back5">Back 5s</button>
-      <button id="fwd5">Forward 5s</button>
+    <div id="screen">
+      <div class="pic" id="picB"><video id="v" playsinline></video><canvas id="ink" hidden></canvas><span class="tag r" id="tagB" hidden></span></div>
+      <div class="pic" id="picA" hidden><video id="a" playsinline muted></video><span class="tag" id="tagA"></span></div>
+      <div class="pic" id="slide" hidden><div id="wipeBar"></div><input id="wipe" type="range" min="0" max="100" step="0.5" value="50" aria-label="Slide between the two versions"></div>
+      <div id="tools" role="group" aria-label="Draw on the picture" hidden>
+        <button data-tool="box" aria-pressed="false">Box</button><button data-tool="arrow" aria-pressed="false">Arrow</button><button data-tool="pen" aria-pressed="false">Pen</button><button id="undo" disabled title="Remove the last mark">Undo</button>
+      </div>
+    </div>
+    <div id="controls">
+      <button id="playBtn"><svg viewBox="0 0 20 20" aria-hidden="true"><path id="playIcon" d=""/></svg><span id="playText">Play</span></button>
+      <button id="prevBtn" title="One frame back (,)">-1 frame</button>
+      <button id="nextBtn" title="One frame forward (.)">+1 frame</button>
+      <span id="time"><b>0:00.0</b> / 0:00.0</span>
       <button id="slow">Speed 1×</button>
-      <span class="time" id="time">0:00.0 / 0:00.0</span>
+      <button id="soundBtn" title="Sound (M)">Sound on</button>
+      <div class="sp"></div>
       <button class="gold" id="noteBtn">Note here (N)</button>
     </div>
+    <div id="track">
+      <div id="labels" aria-hidden="true"><div id="labC">Changed</div><div id="labN">Notes</div></div>
+      <div id="rows"><div id="ruler"></div><div id="laneBox"><div id="lane"></div></div><div id="pins"></div><div id="head"></div></div>
+    </div>
   </section>
-  <aside id="side">
-    <div id="tabs" role="tablist">
-      <button role="tab" id="tabNotes" aria-controls="notesPane" aria-selected="true">Notes</button>
-      <button role="tab" id="tabVersions" aria-controls="versionsPane" aria-selected="false">Versions</button>
-    </div>
-    <div id="notesPane" role="tabpanel" aria-labelledby="tabNotes">
-      <div id="compose">
-        <label for="noteText">New note at <b id="noteAt">0:00.0</b></label>
-        <textarea id="noteText" placeholder="Press Win+H and talk, or type your idea…"></textarea>
-        <div class="controls" id="draw" role="group" aria-label="Draw on the frame">
-          <span>Draw:</span>
-          <button data-tool="arrow" aria-pressed="false">Arrow</button>
-          <button data-tool="box" aria-pressed="false">Box</button>
-          <button data-tool="pen" aria-pressed="false">Pen</button>
-          <button id="undo" disabled title="Remove the last mark">Undo</button>
-        </div>
-        <div class="controls"><button class="gold" id="saveNote">Save note (Ctrl+Enter)</button><button id="cancelNote">Cancel</button></div>
-        <div class="hint"><kbd>N</kbd> note &nbsp; <kbd>D</kbd> draw &nbsp; <kbd>Space</kbd> play/pause &nbsp; <kbd>←</kbd><kbd>→</kbd> 5s &nbsp; <kbd>,</kbd><kbd>.</kbd> one frame</div>
+  <aside id="side" aria-label="About this version">
+    <div id="story"></div>
+    <div id="tray">
+      <div id="compose" hidden>
+        <label for="noteText">Note at <b id="noteAt">0:00.0</b>. Draw on the picture if it helps.</label>
+        <div id="chips" role="group" aria-label="Quick words"></div>
+        <textarea id="noteText" placeholder="What should change here? Type, or press Win+H and talk."></textarea>
+        <div class="acts"><button class="gold" id="saveNote">Save note (Ctrl+Enter)</button><button id="cancelNote">Cancel</button></div>
       </div>
-      <div id="notes" class="scroll"></div>
-    </div>
-    <div id="versionsPane" role="tabpanel" aria-labelledby="tabVersions" hidden>
-      <input id="search" type="search" placeholder="Search prompts and changes" aria-label="Search prompts and changes">
-      <div id="versions" class="scroll"></div>
-      <div class="hint" id="stored"></div>
+      <div id="request"></div>
     </div>
   </aside>
 </main>
+<div id="toast" role="status" hidden></div>
 
 <dialog id="saveDialog">
   <form method="dialog">
@@ -76,50 +96,36 @@
     <label><input type="checkbox" id="keepProject"> Keep the project files too, so this version can be edited again</label>
     <div id="projectRow" hidden>
       <p id="projectInfo" class="small"></p>
-      <button type="button" id="projectPick">Choose another folder</button>
-      <button type="button" id="setupBtn" title="Adds a short section to AGENTS.md and CLAUDE.md in the project folder. The rest of those files stays as it is.">Teach my assistant to save versions</button>
+      <button class="line" type="button" id="projectPick">Choose another folder</button>
+      <button class="line" type="button" id="setupBtn" title="Adds a short section to AGENTS.md and CLAUDE.md in the project folder. The rest of those files stays as it is.">Teach my assistant to save versions</button>
     </div>
     <fieldset id="fixes"><legend>Notes this version fixes</legend><div id="fixList"></div></fieldset>
     <p class="error" id="saveError" role="alert"></p>
-    <div class="controls"><button class="gold" id="saveGo" type="button">Save version</button><button value="cancel">Cancel</button></div>
+    <div class="acts"><button class="gold" id="saveGo" type="button">Save version</button><button value="cancel">Cancel</button></div>
   </form>
 </dialog>
 
 <dialog id="forkDialog">
   <form method="dialog">
-    <h2>Start a separate video</h2>
+    <h2>New branch</h2>
     <p id="forkWhat"></p>
     <label>Name of the new video <input id="forkTitle" type="text"></label>
     <p class="error" id="forkError" role="alert"></p>
-    <div class="controls"><button class="gold" id="forkGo" type="button">Start it</button><button value="cancel">Cancel</button></div>
+    <div class="acts"><button class="gold" id="forkGo" type="button">Start the branch</button><button value="cancel">Cancel</button></div>
   </form>
 </dialog>
 
 <dialog id="libraryDialog">
-  <h2>Library</h2>
+  <h2>Saved requests</h2>
   <p class="small">Requests you use again. Put a word in {curly brackets} where something changes each time. A template also starts a new video from a saved version.</p>
   <div id="libraryList"></div>
   <fieldset id="libraryAdd"><legend id="libraryAddTitle">Add a request</legend>
     <label>Name <input id="libName" type="text" placeholder="Short from a section"></label>
     <label>Request <textarea id="libText" placeholder="Make a {seconds}-second Short about {topic}"></textarea></label>
-    <button class="gold" id="libAdd" type="button">Add to library</button>
+    <button class="gold" id="libAdd" type="button">Save it</button>
   </fieldset>
   <p class="error" id="libError" role="alert"></p>
-  <div class="controls"><button id="libClose" type="button">Close</button></div>
-</dialog>
-
-<dialog id="compare">
-  <div class="pair">
-    <div><select id="selA" aria-label="Left version"></select><video id="a" playsinline></video><p id="infoA"></p></div>
-    <div><select id="selB" aria-label="Right version"></select><video id="b" playsinline muted></video><p id="infoB"></p></div>
-  </div>
-  <input id="cmpSeek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Position in both videos">
-  <div class="controls">
-    <button class="gold" id="cmpPlay">Play both</button>
-    <button id="cmpSound">Sound: left</button>
-    <span class="time" id="cmpTime"></span>
-    <button id="cmpClose">Close</button>
-  </div>
+  <div class="acts"><button class="line" id="libClose" type="button">Close</button></div>
 </dialog>
 <script src="app.js"></script>
 </body>

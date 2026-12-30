@@ -11,6 +11,7 @@ In PowerShell, put & and a space in front of each command below.
    Each note has a time, an id and a still of that moment. Look at the still.
    If the person drew on it, the arrow, box or pen mark shows exactly what they mean.
    Notes from earlier versions that are still open are listed too, with the version they were written on.
+   The list can end with single changes to undo, and with what failed before. Keep everything else exactly as it is.
 2. Make the edit and render to a NEW file in the same folder. Don't overwrite the old video.
 3. Keep it as the next version, one --change per thing you did and one --resolves per note you fixed:
      {cmd} save "<new video>" --video <key> --prompt "<the person's request, word for word>" \\
@@ -19,6 +20,7 @@ In PowerShell, put & and a space in front of each command below.
    "0:12 cut 3.5s: long pause" or "0:20 added 4s: city shot". To tie a change to the note it fixes, end it with
    "(fixes <note id>)", for example --change "0:02-0:05 bigger logo (fixes ab12cd34)"; then --resolves isn't needed.
    'log' shows the <key>. For a video with no history yet, save the ORIGINAL first with --new.
+   Add --made "<assistant, model, settings>" if you know them; don't guess.
    Add --project "<folder>" to keep the files it is made from (code, footage, sound). It is remembered after the first
    time, and every version can then be edited again. Keys and passwords are left out: tell the person what was.
 4. Tell the person which notes you did not fix, and why.
@@ -38,6 +40,8 @@ def show(v):
     out = [f"V{v['number']}  {time.strftime('%Y-%m-%d %H:%M', time.localtime(v['saved']))}  {v['summary']}", f"    file: {v['file']}"]
     out += [f"    asked: {p}" for p in v["prompts"]] + [f"    changed: {c}" for c in v["changes"]]
     out += [f"    fixed note {n['id']}: {n['text']}" for n in v["resolved"]]
+    if v.get("made"):
+        out.append(f"    made with: {v['made']}")
     if p := v.get("project"):
         diff = ", ".join(f"{d['count']} {k}" for k, d in p["diff"].items())
         out.append(f"    project: {p['files']} files" + (f" ({diff})" if diff else ""))
@@ -66,6 +70,7 @@ def parser():
     a.add_argument("--change", action="append", default=[], help="one thing that changed, with its time")
     a.add_argument("--resolves", action="append", default=[], metavar="NOTE", help="id of a note this version fixes")
     a.add_argument("--by", help="who or what made it, such as Claude")
+    a.add_argument("--made", help="how it was made: assistant, model and settings, in one line")
     a.add_argument("--project", help="also keep the files in this folder (remembered for next time)")
     a.add_argument("--video-only", action="store_true", help="keep only the video this time")
     a = s.add_parser("log", help="list versions, newest first")
@@ -146,11 +151,16 @@ def run(args):
                 print(f"      still: {os.path.join(notes.folder(path), n['frame'])}")
             for m in notes.marks(n):
                 print(f"      drawn: {m}")
+        undo, failed = history.wishes(path)
+        for text in undo:
+            print(f"Undo only this change: {text}")
+        for n, why in failed:
+            print(f"Don't repeat what failed in V{n}: {why}")
         if not found:
             print("No open notes.")
     elif args.cmd == "save":
         key, v = history.save(args.file, args.prompt, args.summary, args.change, args.resolves, args.video, args.new, args.title, args.by,
-                              False if args.video_only else args.project)
+                              False if args.video_only else args.project, args.made)
         print(f"Saved {key} V{v['number']}: {v['summary']}")
         for x in v.get("project", {}).get("leftOut", []):
             print(f"  left out: {x['path']} ({x['why']})")

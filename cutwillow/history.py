@@ -3,6 +3,7 @@
   objects/ab/<sha256>              every saved file once, named by its contents
   videos/<key>/video.json          title of the video, and where its project files are
   videos/<key>/forks/<id>.json     one file per separate video that was started from this one
+  videos/<key>/marks.json          what the person thinks of each version: best, bad and why, changes to undo
   thumbs/<sha256>.jpg              a small picture of each version, made again when missing
   videos/<key>/versions/0001.json  one file per version: what was asked, what changed, which object
 
@@ -192,15 +193,19 @@ def placed_notes(folder, past):
     return out
 
 
+def open_notes(folder, past, number):
+    """The notes a new version should deal with: everything still open on this version and the ones before it."""
+    line = chain(past, number)
+    return [n for n in placed_notes(folder, past) if n["version"] in line and not n.get("done")]
+
+
 def carried(path):
     """Notes from earlier versions that are still open."""
     folder, h = os.path.dirname(path), lookup(path)
     if not h:
         return []
     now = h["current"] or [v["number"] for v in h["versions"] if v["file"].lower() == os.path.basename(path).lower()][-1]
-    line = chain(h["versions"], now)
-    return [n for n in placed_notes(folder, h["versions"])
-            if n["version"] in line and not n.get("done") and n["file"].lower() != os.path.basename(path).lower()]
+    return [n for n in open_notes(folder, h["versions"], now) if n["file"].lower() != os.path.basename(path).lower()]
 
 
 def newest_file(folder, key):
@@ -221,6 +226,45 @@ def origin(past):
     except (AppError, OSError):
         video = None
     return {"title": src["title"], "number": src["number"], "video": video}
+
+
+def _marks_path(folder, key):
+    return os.path.join(os.path.dirname(_versions_dir(folder, key)), "marks.json")
+
+
+def marks(folder, key):
+    """What the person thinks of each version: {number: {mark: best|bad|None, why, undo: [places in the list of changes]}}"""
+    try:
+        return {int(n): {"mark": m.get("mark"), "why": m.get("why") or "", "undo": m.get("undo") or []} for n, m in read_json(_marks_path(folder, key)).items()}
+    except (OSError, ValueError, AttributeError):      # never worth hiding the versions for
+        return {}
+
+
+def mark(folder, key, number, mark=None, why="", undo=()):
+    """Remember what the person thinks of a version. The version itself never changes."""
+    v, why = version(folder, key, number), re.sub(r"\s+", " ", str(why or "")).strip()[:300]
+    if mark not in (None, "best", "bad"):
+        raise AppError("A version can be marked best, bad or neither.")
+    if files_of.SECRET_TEXT.search(why.encode("utf-8", "replace")):
+        raise AppError("The text seems to contain a password or key. Take it out, then save again.")
+    undo = sorted({i for i in undo if type(i) is int and 0 <= i < len(edits(v))})
+    with lock(os.path.join(_root(folder), "lock"), wait=30):
+        now = marks(folder, key)
+        if mark == "best":      # there is one best
+            for m in now.values():
+                m["mark"] = None if m["mark"] == "best" else m["mark"]
+        now[v["number"]] = {"mark": mark, "why": why if mark == "bad" else "", "undo": undo}
+        write_json(_marks_path(folder, key), {str(n): m for n, m in sorted(now.items()) if m["mark"] or m["undo"]})
+
+
+def wishes(path):
+    """What the next version should also respect: single changes to undo, and what failed before. -> (undo, failed)"""
+    folder, h = os.path.dirname(path), lookup(path)
+    if not h:
+        return [], []
+    said, now = marks(folder, h["key"]), h["current"]
+    undo = [e["text"] for v in h["versions"] if v["number"] == now for i, e in enumerate(edits(v)) if i in said.get(now, {}).get("undo", [])]
+    return undo, [(n, m["why"]) for n, m in said.items() if m["mark"] == "bad" and m["why"] and n != now]
 
 
 def thumb_path(folder, sha):
@@ -416,7 +460,7 @@ def _write(folder, key, record):
     write_json(path, record)
 
 
-def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=False, title=None, made_by=None, project=None, extra=None):
+def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=False, title=None, made_by=None, project=None, made=None, extra=None):
     """Keep this file as the next version. -> (key, version record)
     project: the folder the video is made from. It is remembered; False keeps only the video this time."""
     path = os.path.abspath(path)
@@ -426,7 +470,7 @@ def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=
     placed = [parse_change(c) for c in changes if c and c.strip()]
     changes = [c["text"] for c in placed]
     resolves = [*resolves, *(c["note"] for c in placed if "note" in c)]
-    if any(files_of.SECRET_TEXT.search(t.encode("utf-8", "replace")) for t in [*prompts, *changes, summary]):
+    if any(files_of.SECRET_TEXT.search(t.encode("utf-8", "replace")) for t in [*prompts, *changes, summary, made or ""]):
         raise AppError("The text seems to contain a password or key. Take it out, then save again.")
     folder = os.path.dirname(path)
     if project:
@@ -485,7 +529,7 @@ def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=
                        {"format": 1, "title": title, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
         record = {"format": 1, "number": past[-1]["number"] + 1 if past else 1, "kind": "save",
                   "saved": time.time(), "summary": summary.strip() or (prompts[0][:120] if prompts else "First version"),
-                  "prompts": prompts, "changes": changes, "edits": placed, "madeBy": made_by,
+                  "prompts": prompts, "changes": changes, "edits": placed, "madeBy": made_by, **({"made": made.strip()[:300]} if made and made.strip() else {}),
                   "resolved": [{"id": n["id"], "seconds": n.get("seconds"), "text": n["text"]} for _, n in found.values()],
                   "file": os.path.basename(path), "size": st.st_size, "mtime": st.st_mtime_ns, "sha256": sha, **info, **({"project": kept} if kept else {}), **(extra or {})}
         _write(folder, key, record)

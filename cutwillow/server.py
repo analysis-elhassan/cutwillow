@@ -84,7 +84,9 @@ def describe(path):
     if mine_history:
         past = mine_history["versions"]
         last = {v["file"].lower(): v["number"] for v in past}
+        said = history.marks(folder, mine_history["key"])
         for v in past:
+            v.update(said.get(v["number"]) or {"mark": None, "why": "", "undo": []})
             v["edits"] = history.edits(v)      # also for versions saved before places were kept
             v["thumb"] = os.path.isfile(history.thumb_path(folder, v["sha256"]))
             f = os.path.join(folder, v["file"])      # is that file still this version?
@@ -95,7 +97,8 @@ def describe(path):
     st = os.stat(path)
     return {"path": path, "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
             "notes": mine, "notesDamaged": damaged, "history": mine_history, "stamp": f"{st.st_size}-{st.st_mtime_ns}",
-            "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"])} for h in all_videos],
+            "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"]),
+                           "open": history.open_notes(folder, h["versions"], len(h["versions"]))} for h in all_videos],
             "stored": history.stored_bytes(folder), "command": command()}
 
 
@@ -288,6 +291,8 @@ class Handler(BaseHTTPRequestHandler):
             notes.update(self.noted(b.get("on") or p), b["id"], b.get("text"), b.get("done"))
         elif path == "/api/note/delete":
             notes.delete(self.noted(b.get("on") or p), b["id"])
+        elif path == "/api/version/mark":
+            history.mark(os.path.dirname(p), b["key"], b["number"], b.get("mark"), b.get("why"), b.get("undo") or [])
         elif path == "/api/version/thumb":
             folder, data = os.path.dirname(p), base64.b64decode(b["frame"])
             if not data.startswith(b"\xff\xd8") or len(data) > 200_000:
