@@ -19,15 +19,20 @@ function fmt(s) {
 }
 const short = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 let toastTimer;
-function status(msg) {
-  $("toast").textContent = msg; $("toast").hidden = !msg;
+/* A message, and buttons when there is something to do about it: { "See it": () => … } */
+function status(msg, does = {}) {
+  const hide = () => { $("toast").hidden = true; }, buttons = Object.entries(does);
+  $("toast").replaceChildren(msg, ...buttons.map(([text, run]) => el("button", { textContent: text, onclick: () => { hide(); run(); } })),
+    buttons.length ? el("button", { textContent: "Not now", onclick: hide }) : "");
+  $("toast").hidden = !msg;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 3000 + msg.length * 60);
+  toastTimer = setTimeout(hide, buttons.length ? 60000 : 3000 + msg.length * 60);
 }
 const size = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.ceil(n / 1e3) + " KB";
 const files = n => n === 1 ? "1 file" : n.toLocaleString() + " files";
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const when = s => new Date(s * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 const base = p => p.split(/[\\/]/).pop();
 function el(tag, props = {}, ...kids) {
   const e = Object.assign(document.createElement(tag), props);
@@ -225,10 +230,10 @@ function render() {
 function renderTree() {
   const h = info.history, find = $("search").value.trim().toLowerCase(), past = all(), lane = new Map(), now = me();
   for (const x of [...past].reverse()) if (!lane.has(x)) { const free = lane.size ? Math.max(...lane.values()) + 1 : 0; for (const y of chain(x)) { if (lane.has(y)) break; lane.set(y, free); } }
-  const rows = [];
+  const rows = [], beside = Math.max(0, ...lane.values()) + 1;      // clear of every line that passes by
   if (!now && !cmp) rows.push({ x: 0, from: near(), id: "now", on: true, name: "Not saved", text: near() ? `Changed since V${near().number}` : info.name, small: "Press “Save as version” to keep it", click: null });
   for (const x of [...past].reverse()) {
-    for (const f of h.forks.filter(f => f.number === x.number).reverse()) rows.push({ x: lane.get(x) + 1, from: x, id: f.id, apart: true, gone: f.missing || !f.video, name: "Branch", text: f.title,
+    for (const f of h.forks.filter(f => f.number === x.number).reverse()) rows.push({ x: beside, from: x, id: f.id, apart: true, gone: f.missing || !f.video, name: "Branch", text: f.title,
       small: f.missing ? "Its folder can't be found" : f.video ? "Separate video, opens on click" : "Its video file is gone", click: f.video ? () => openPath(f.video) : null });
     rows.push({ x: lane.get(x), from: parent(x), id: x, on: x === now, version: x, name: "V" + x.number, text: x.summary,
       small: [x.duration ? short(x.duration) : null, size(x.size)].filter(Boolean).join(", "), click: () => cmp ? compareWith(x) : watch(x) });
@@ -312,7 +317,7 @@ function renderStrip() {
     let r = ends.findIndex(x => x <= from + 1e-6);
     if (r < 0) r = ends.length;
     ends[r] = to;
-    const b = el("button", { className: "chg" + (e.undo ? " off" : e.shift < 0 ? " cut" : ""), textContent: e.label, title: `${short(e.start)} ${e.label}`, onclick: () => go(e.start) });
+    const b = el("button", { className: "chg" + (e.undo ? " off" : e.shift < 0 ? " cut" : ""), textContent: capital(e.label), title: `${short(e.start)} ${e.label}`, onclick: () => go(e.start) });
     b.dataset.a = e.start; b.dataset.b = e.end;
     b.style.left = share(from) + "%"; b.style.width = `calc(${share(to) - share(from)}% - 2px)`; b.style.top = 3 + r * 29 + "px";
     return b;
@@ -356,8 +361,8 @@ function verdict(x) {
 }
 function changeLine(e) {
   const fix = fixedNote(e), extra = [fix ? el("small", { textContent: "Fixes your note: " + fix.text }) : null, cmp ? el("small", { textContent: "Changed in V" + e.by.number }) : null];
-  if (e.start === undefined) return el("div", { className: "row still" }, el("time", { textContent: "–", title: "No time given" }), el("span", {}, e.label, el("small", { textContent: "No time given" }), ...extra));
-  const b = el("button", { className: "row" + (e.shift < 0 ? " cutr" : ""), onclick: () => go(e.start) }, el("time", { textContent: short(e.start) }), el("span", {}, e.label, ...extra));
+  if (e.start === undefined) return el("div", { className: "row still" }, el("time", { textContent: "–", title: "No time given" }), el("span", {}, capital(e.label), el("small", { textContent: "No time given" }), ...extra));
+  const b = el("button", { className: "row" + (e.shift < 0 ? " cutr" : ""), onclick: () => go(e.start) }, el("time", { textContent: short(e.start) }), el("span", {}, capital(e.label), ...extra));
   b.dataset.a = e.start; b.dataset.b = e.end;
   return b;
 }
@@ -490,6 +495,7 @@ $("screen").onclick = e => { if (e.target.closest("button, input, #ink")) return
 $("screen").ondblclick = e => { if (e.target.closest("button, input, #ink")) return; if (document.fullscreenElement) document.exitFullscreen(); else $("screen").requestFullscreen(); };
 
 /* ---------- compare: in the same window ---------- */
+function compareNew(x) { if (parent(x)) { cancelNote(); v.pause(); sel = null; flipped = false; old = null; cmp = { a: parent(x).number, b: x.number }; render(); load(0); } }
 function setCompare(on) {
   if (!on) return cmp ? watch(me()) : undefined;
   if (cmp || all().length < 2) return;
@@ -728,20 +734,22 @@ $("setupBtn").onclick = async () => {
     showProject(projectDir);
   } catch (e) { $("saveError").textContent = e.message; }
 };
+function tickbox(n) { const b = el("input", { type: "checkbox", value: n.id }); b.dataset.text = n.text; return b; }
 function showFixes() {
   const open = info.history ? openNotes() : info.histories.find(x => x.key === $("into").value)?.open || [];
   $("fixes").hidden = !open.length;
-  $("fixList").replaceChildren(...open.map(n => el("label", {}, el("input", { type: "checkbox", value: n.id }), ` ${fmt(n.seconds)}${n.version ? ` in V${n.version}` : ""}: ${n.text}`)));
+  $("fixList").replaceChildren(...open.map(n => el("label", {}, tickbox(n), ` ${fmt(n.seconds)}${n.version ? ` in V${n.version}` : ""}: ${n.text}`)));
 }
 $("into").onchange = showFixes;
 $("saveGo").onclick = async () => {
   const into = info.history ? null : $("into").value, keep = $("keepProject").checked;
   if (keep && !projectDir) return void ($("saveError").textContent = "Choose the project folder, or untick the project files.");
   $("saveGo").disabled = true; $("saveError").textContent = ""; status("Saving this version…");
+  const fixed = [...$("fixList").querySelectorAll(":checked")];
   try {
-    info = await act("api/version/save", {
-      prompts: [$("savePrompt").value], summary: $("saveSummary").value, video: into || null, new: !info.history && !into, project: keep ? projectDir : false,
-      resolves: [...$("fixList").querySelectorAll(":checked")].map(x => x.value) });
+    info = await act("api/version/save", {      // with nothing typed, the ticked notes are what was asked for
+      prompts: [$("savePrompt").value.trim() || fixed.map(x => x.dataset.text).join("\n")], summary: $("saveSummary").value, video: into || null, new: !info.history && !into, project: keep ? projectDir : false,
+      resolves: fixed.map(x => x.value) });
     $("saveDialog").close(); sel = null; render(); status(`Saved as V${info.history.current}.`);
   } catch (e) { $("saveError").textContent = e.message; status("Not saved."); }
   $("saveGo").disabled = false;
@@ -848,7 +856,7 @@ setInterval(async () => {
     if (!info) return void await call("api/ping");
     const path = info.path, d = await call("api/open", { path, refresh: 1 });
     if (!info || info.path !== path || document.querySelector("dialog[open]") || document.activeElement?.id === "why") return;
-    const { stamp } = info, before = all().length;
+    const { stamp } = info, before = all().length, had = new Set(info.videos.map(f => f.path));
     if (JSON.stringify(d) === JSON.stringify(info)) return;
     const wasOld = old?.number;
     info = d;
@@ -856,7 +864,13 @@ setInterval(async () => {
     if (cmp && !(ver(cmp.a) && ver(cmp.b))) cmp = null;
     render();
     if (d.stamp !== stamp && !old && !cmp && pendingAt === null) { load(); status("The file changed, so it was loaded again."); }
-    else if (before && all().length > before) status(`V${all().at(-1).number} was just saved. It is at the top of the list.`);
+    else if (before && all().length > before) {
+      const x = all().at(-1);
+      status(`V${x.number} was just saved: ${x.summary}`, { "See it": () => watch(x, 0), [`Compare with V${parent(x).number}`]: () => compareNew(x) });
+    } else {
+      const f = d.videos.find(f => !had.has(f.path) && !all().some(x => x.file === f.name));
+      if (f) status(`A new video is in this folder: ${f.name}`, { "Open it": () => openPath(f.path) });
+    }
   } catch (e) { status(e instanceof TypeError ? "Cutwillow's helper stopped. Close this window and open Cutwillow again." : e.message); }
 }, 5000);
 
