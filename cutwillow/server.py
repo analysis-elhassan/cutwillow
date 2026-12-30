@@ -80,10 +80,13 @@ def describe(path):
             found = notes.load(os.path.join(folder, n))[0]
             items.append({"name": n, "path": os.path.join(folder, n), "notes": len(found), "open": sum(not x.get("done") for x in found)})
     mine, damaged = notes.load(path)
+    mine_history = history.lookup(path)
+    for v in mine_history["versions"] if mine_history else []:
+        v["edits"] = history.edits(v)      # also for versions saved before places were kept
     all_videos = history.videos(folder)
     st = os.stat(path)
     return {"path": path, "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
-            "notes": mine, "notesDamaged": damaged, "history": history.lookup(path), "stamp": f"{st.st_size}-{st.st_mtime_ns}",
+            "notes": mine, "notesDamaged": damaged, "history": mine_history, "stamp": f"{st.st_size}-{st.st_mtime_ns}",
             "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"])} for h in all_videos],
             "stored": history.stored_bytes(folder), "command": command()}
 

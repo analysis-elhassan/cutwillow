@@ -14,6 +14,9 @@ In PowerShell, put & and a space in front of each command below.
 3. Keep it as the next version, one --change per thing you did and one --resolves per note you fixed:
      {cmd} save "<new video>" --video <key> --prompt "<the person's request, word for word>" \\
        --summary "<one line>" --change "0:04-0:09 new b-roll of the city" --resolves <note id>
+   Start a --change with its place in the NEW video, then say what it is. When a change alters the length, write
+   "0:12 cut 3.5s: long pause" or "0:20 added 4s: city shot". To tie a change to the note it fixes, end it with
+   "(fixes <note id>)", for example --change "0:02-0:05 bigger logo (fixes ab12cd34)"; then --resolves isn't needed.
    'log' shows the <key>. For a video with no history yet, save the ORIGINAL first with --new.
    Add --project "<folder>" to keep the files it is made from (code, footage, sound). It is remembered after the first
    time, and every version can then be edited again. Keys and passwords are left out: tell the person what was.
@@ -176,6 +179,8 @@ def run(args):
                 print(f"== {h['title']} (key: {h['key']})")
                 for v in reversed(h["versions"]):
                     print(show(v))
+                for f in history.forks(folder, h["key"]):
+                    print(f"started from V{f['number']}: {f['title']} ({'moved or deleted, was ' if f['missing'] else ''}{f['folder']})")
         else:
             if bad := history.verify(folder):
                 raise AppError("\n".join(bad))

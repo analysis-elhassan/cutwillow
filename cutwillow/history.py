@@ -2,13 +2,14 @@
 
   objects/ab/<sha256>              every saved file once, named by its contents
   videos/<key>/video.json          title of the video, and where its project files are
+  videos/<key>/forks/<id>.json     one file per separate video that was started from this one
   videos/<key>/versions/0001.json  one file per version: what was asked, what changed, which object
 
 A version can also keep the project files it was made from. They are listed in a "manifest", which is itself an object.
 A version is never changed after it is written. Only restore replaces files of yours, and it keeps today's copies first."""
-import hashlib, json, os, re, shutil, time
+import contextlib, hashlib, json, os, re, shutil, time, uuid
 from . import notes as notes_mod, project as files_of
-from .files import AppError, is_video, lock, probe, read_json, same_path, stem, write_atomic, write_json
+from .files import AppError, clock, is_video, lock, probe, read_json, same_path, stem, write_atomic, write_json
 
 DIR = ".cutwillow"
 OLD_DIR = ".cutloom"      # what early test builds used; still read and added to where it exists
@@ -76,11 +77,15 @@ def project_folder(folder, key):
     return os.path.normpath(os.path.join(folder, p)) if p else None
 
 
-def _remember_project(folder, key, project):
+def _relative(path, folder):
     try:
-        rel = os.path.relpath(project, folder)
+        return os.path.relpath(path, folder)
     except ValueError:      # on another drive
-        rel = project
+        return path
+
+
+def _remember_project(folder, key, project):
+    rel = _relative(project, folder)
     about = read_json(_about(folder, key))
     if about.get("project") != rel:
         write_json(_about(folder, key), {**about, "project": rel})
@@ -100,6 +105,62 @@ def project_files(folder, v):
     return json.loads(data)["files"]
 
 
+_TIME = r"(\d+(?::[0-5]?\d){1,2}(?:\.\d+)?|\d+(?:\.\d+)?s)"
+_WHEN = re.compile(rf"^\s*{_TIME}(?:\s*(?:-|–|to)\s*{_TIME})?[\s:,]*", re.I)
+_FIXES = re.compile(r"\s*\(fixes ([0-9a-z-]+)\)\s*$", re.I)
+_SHIFT = re.compile(r"^(cut|removed|added|add|inserted)\s+(\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?\b", re.I)
+
+
+def _seconds(text):
+    out = 0.0
+    for part in text.rstrip("sS").split(":"):
+        out = out * 60 + float(part)
+    return round(out, 3)
+
+
+def parse_change(text):
+    """'0:04-0:09 new b-roll (fixes ab12cd34)' -> {text, label, start, end, note, shift}; only what the text says.
+    Times are in the new video. shift: seconds the video got longer (or, below zero, shorter) at that point."""
+    out = {}
+    if m := _FIXES.search(text):
+        out["note"], text = m[1], text[:m.start()]
+    text = out["text"] = text.strip()
+    if m := _WHEN.match(text):
+        out["start"] = _seconds(m[1])
+        out["end"] = _seconds(m[2]) if m[2] else out["start"]
+        if out["end"] < out["start"]:
+            raise AppError(f"This change ends before it starts: {text}")
+        text = text[m.end():]
+    out["label"] = text.strip() or out["text"]
+    if m := _SHIFT.match(out["label"]):
+        out["shift"] = float(m[2]) * (-1 if m[1].lower() in ("cut", "removed") else 1)
+    return out
+
+
+def edits(v):
+    """The changes of a version with their places in the video. Older records only have the text."""
+    if "edits" in v:
+        return v["edits"]
+    out = []
+    for text in v["changes"]:
+        try:
+            out.append(parse_change(text))
+        except AppError:
+            out.append({"text": text, "label": text})
+    return out
+
+
+def forks(folder, key):
+    """Separate videos started from this one: [{id, number, title, key, folder, saved}], oldest first."""
+    d, out = os.path.join(os.path.dirname(_versions_dir(folder, key)), "forks"), []
+    for name in os.listdir(d) if os.path.isdir(d) else []:
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):      # one bad link must not hide the video
+            f = read_json(os.path.join(d, name))
+            home = os.path.normpath(os.path.join(folder, f["path"]))
+            out.append({**f, "folder": home, "missing": not os.path.isfile(_about(home, f["key"]))})
+    return sorted(out, key=lambda f: f["saved"])
+
+
 def _unchanged(v, path):
     st = os.stat(path)
     return v["size"] == st.st_size and v["mtime"] == st.st_mtime_ns
@@ -114,7 +175,7 @@ def lookup(path):
         mine = [v for v in h["versions"] if v["file"].lower() == name.lower()]
         if mine and (best is None or mine[-1]["saved"] > best[0]):
             now = next((v["number"] for v in reversed(mine) if _unchanged(v, path)), None)
-            best = (mine[-1]["saved"], {**h, "current": now, "project": project_folder(folder, h["key"])})
+            best = (mine[-1]["saved"], {**h, "current": now, "project": project_folder(folder, h["key"]), "forks": forks(folder, h["key"])})
     return best and best[1]
 
 
@@ -295,7 +356,9 @@ def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=
     if not is_video(path):
         raise AppError(f"Can't find a video at {path}")
     prompts = [p.strip() for p in prompts if p and p.strip()]
-    changes = [c.strip() for c in changes if c and c.strip()]
+    placed = [parse_change(c) for c in changes if c and c.strip()]
+    changes = [c["text"] for c in placed]
+    resolves = [*resolves, *(c["note"] for c in placed if "note" in c)]
     if any(files_of.SECRET_TEXT.search(t.encode("utf-8", "replace")) for t in [*prompts, *changes, summary]):
         raise AppError("The text seems to contain a password or key. Take it out, then save again.")
     folder = os.path.dirname(path)
@@ -333,6 +396,10 @@ def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=
             project = project_folder(folder, hist["key"])
             if project and not os.path.isdir(project):
                 raise AppError(f"The project folder {project} isn't there any more. Say where it is with --project, or use --video-only.")
+        info = probe(path)
+        late = next((c for c in placed if c.get("start", 0) > info.get("duration", 1e9) + 0.5), None)
+        if late:
+            raise AppError(f"This change starts at {clock(late['start'])}, but the video is {clock(info['duration'])} long. Use times in the new video: {late['text']}")
         _room(folder, os.path.getsize(path), "this version")
         sha, st = _store(folder, path)
         last = past[-1] if past else None
@@ -349,10 +416,9 @@ def save(path, prompts=(), summary="", changes=(), resolves=(), video=None, new=
             key = _new_key(folder, title)
             write_json(os.path.join(_root(folder), "videos", key, "video.json"),
                        {"format": 1, "title": title, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
-        info = probe(path)
         record = {"format": 1, "number": past[-1]["number"] + 1 if past else 1, "kind": "save",
                   "saved": time.time(), "summary": summary.strip() or (prompts[0][:120] if prompts else "First version"),
-                  "prompts": prompts, "changes": changes, "madeBy": made_by,
+                  "prompts": prompts, "changes": changes, "edits": placed, "madeBy": made_by,
                   "resolved": [{"id": n["id"], "seconds": n.get("seconds"), "text": n["text"]} for _, n in found.values()],
                   "file": os.path.basename(path), "size": st.st_size, "mtime": st.st_mtime_ns, "sha256": sha, **info, **({"project": kept} if kept else {}), **(extra or {})}
         _write(folder, key, record)
@@ -405,7 +471,7 @@ def restore(folder, key, number):
                 os.remove(tmp)
         st = os.stat(dest)
         record = {**old, "number": n, "kind": "restore", "from": int(number), "saved": time.time(),
-                  "summary": f"Back to V{number}: {old['summary']}"[:200], "prompts": [], "changes": [], "resolved": [],
+                  "summary": f"Back to V{number}: {old['summary']}"[:200], "prompts": [], "changes": [], "edits": [], "resolved": [],
                   "madeBy": None, "file": name, "size": st.st_size, "mtime": st.st_mtime_ns, **extra}
         record.pop("lineage", None)
         _write(folder, key, record)
@@ -452,13 +518,17 @@ def fork(folder, key, number, to=None, title=None, made_by=None):
             dest = _beside(home, title)
         path = _write_out(folder, old, dest)
         story = lineage(folder, key, number)
+    link = uuid.uuid4().hex[:12]      # the same on both sides, so they can be matched after a folder is moved
     try:
         new_key, record = save(path, summary=f"Started from {source} V{number}", new=True, title=title, made_by=made_by,
                                project=dest if old.get("project") else None,
-                               extra={"kind": "fork", "from": {"title": source, "key": key, "number": int(number), "folder": folder}, "lineage": story})
+                               extra={"kind": "fork", "from": {"id": link, "title": source, "key": key, "number": int(number), "folder": folder}, "lineage": story})
     except BaseException:
         shutil.rmtree(dest, ignore_errors=True)      # made a moment ago by this command
         raise
+    with contextlib.suppress(OSError):      # the new video knows where it came from even if this can't be written
+        write_json(os.path.join(os.path.dirname(_versions_dir(folder, key)), "forks", f"{link}.json"),
+                   {"id": link, "number": int(number), "title": title, "key": new_key, "path": _relative(os.path.dirname(path), folder), "saved": record["saved"]})
     return path, new_key, record
 
 

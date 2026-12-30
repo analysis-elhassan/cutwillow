@@ -124,6 +124,26 @@ class History(Base):
         after = notes.load(a)[0][0]
         self.assertEqual((after["done"], after["fixedIn"]), (True, 2))
 
+    def test_changes_get_a_place_a_length_and_a_note(self):
+        want = {"0:04-0:09 new b-roll": (4, 9, "new b-roll", None), "1:02.5 – 1:03 logo": (62.5, 63, "logo", None), "0:12 cut 3.5s: pause": (12, 12, "cut 3.5s: pause", -3.5),
+                "20s added 4 seconds of city": (20, 20, "added 4 seconds of city", 4), "1:00:01 end": (3601, 3601, "end", None),
+                "warmer colors": (None, None, "warmer colors", None), "3 new shots": (None, None, "3 new shots", None), "cut the pause": (None, None, "cut the pause", None)}
+        for text, (start, end, label, shift) in want.items():
+            c = history.parse_change(text)
+            self.assertEqual((c.get("start"), c.get("end"), c["label"], c.get("shift"), c["text"]), (start, end, label, shift, text))
+        with self.assertRaisesRegex(files.AppError, "ends before"):
+            history.parse_change("0:09-0:04 x")
+        a = self.video("Rev 1.mp4")
+        history.save(a)
+        n = notes.add(a, "logo too small", 2)[0]
+        r = history.save(self.video("Rev 2.mp4", b"two"), ["fix"], video="rev-1", changes=[f"0:02-0:05 bigger logo (fixes {n['id']})"])[1]
+        self.assertEqual((r["changes"], r["edits"][0]["note"], r["resolved"][0]["id"]), (["0:02-0:05 bigger logo"], n["id"], n["id"]))
+        self.assertTrue(notes.load(a)[0][0]["done"])
+        with mock.patch.object(history, "probe", return_value={"duration": 5}), self.assertRaisesRegex(files.AppError, "times in the new video"):
+            history.save(self.video("Rev 3.mp4", b"3"), ["x"], video="rev-1", changes=["0:50 late"])
+        del r["edits"]      # as 0.3.0 saved it
+        self.assertEqual(history.edits(r)[0]["start"], 2)
+
     def test_damaged_saved_copy_is_found_and_not_restored(self):
         v = self.video()
         key, r = history.save(v)
@@ -280,6 +300,19 @@ class Project(ProjectBase):
         self.assertEqual(self.tree(self.dir), before)
         self.assertEqual(len(history.versions(self.dir, self.key)), 2)
         self.assertEqual([x["prompts"] for x in history.lineage(new, key, 2)], [["longer title"], ["make it summer"]])
+        link = history.lookup(self.v)["forks"][0]
+        self.assertEqual((link["id"], link["number"], link["folder"], link["missing"]), (r["from"]["id"], 2, new, False))
+        up = os.path.dirname(self.dir)
+        os.rename(up, up + " moved")      # both move together, so the link still works
+        self.addCleanup(os.rename, up + " moved", up)
+        there = lambda p: p.replace(up, up + " moved")
+        self.assertFalse(history.forks(there(self.dir), self.key)[0]["missing"])
+        os.rename(there(new), there(new) + "x")
+        self.assertTrue(history.forks(there(self.dir), self.key)[0]["missing"])
+        os.rename(there(new) + "x", there(new))
+
+    def test_fork_places_that_are_refused(self):
+        new = os.path.dirname(history.fork(self.dir, self.key, 1)[0])
         with self.assertRaisesRegex(files.AppError, "already exists"):
             history.fork(self.dir, self.key, 1, to=new)
         with self.assertRaisesRegex(files.AppError, "outside"):
