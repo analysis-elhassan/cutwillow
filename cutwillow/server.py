@@ -1,0 +1,308 @@
+"""The local helper behind the window. It only answers this computer, and only with the secret in the address."""
+import json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from . import APP_NAME, VERSION, history, notes
+from .files import VIDEO, AppError, is_video, probe, read_json, same_path, write_atomic, write_json
+
+WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+HOME = os.path.expanduser("~")
+PORTS = range(8791, 8811)      # Frame Notes uses 8790, so both can be open
+MAX_BODY = 25 * 1024 * 1024
+STATIC = {"/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml"}
+
+
+def data_dir():
+    d = os.environ.get("CUTWILLOW_DATA") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(HOME, ".local", "share"), APP_NAME)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def recent(add=None):
+    path = os.path.join(data_dir(), "recent.json")
+    try:
+        items = [p for p in read_json(path) if isinstance(p, str)]
+    except (OSError, ValueError, TypeError):
+        items = []
+    if add:
+        items = ([add] + [p for p in items if not same_path(p, add)])[:15]
+        write_json(path, items)
+    return [p for p in items if os.path.isfile(p)]
+
+
+def find_file(name, size):
+    """A dropped file arrives without its folder, so look for its name and size in the usual places."""
+    roots = [os.path.dirname(p) for p in recent()]
+    roots += [os.path.join(HOME, d) for d in ("Desktop", "Downloads", "Videos", "Documents", "OneDrive", "Pictures")]
+    skip, seen, hits = {"node_modules", "venv", "__pycache__"}, set(), []
+    for root in roots:
+        depth = root.rstrip("\\/").count(os.sep)
+        for d, dirs, files in os.walk(root):
+            real = os.path.normcase(os.path.realpath(d))
+            if real in seen:
+                dirs[:] = []
+                continue
+            seen.add(real)
+            dirs[:] = [] if d.count(os.sep) - depth >= 5 else [x for x in dirs if not x.startswith(".") and x not in skip]
+            if name in files:
+                p = os.path.join(d, name)
+                try:
+                    if size is None or os.path.getsize(p) == size:
+                        hits.append(p)
+                except OSError:
+                    pass
+    return hits
+
+
+def pick_dialog(initial):
+    from tkinter import Tk, filedialog
+    root = Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    p = filedialog.askopenfilename(parent=root, title=f"{APP_NAME}: choose a video",
+                                   initialdir=initial if initial and os.path.isdir(initial) else os.path.join(HOME, "Desktop"),
+                                   filetypes=[("Videos", "*.mp4 *.mov *.m4v *.webm *.mkv *.avi"), ("All files", "*.*")])
+    root.destroy()
+    return os.path.normpath(p) if p else None
+
+
+def command():
+    """How an AI assistant can call this copy of the app from any folder."""
+    if getattr(sys, "frozen", False):
+        return f'"{os.path.join(os.path.dirname(sys.executable), "cutwillow-cli.exe")}"'      # the one that can print
+    exe = re.sub(r"pythonw(\.exe)?$", r"python\1", sys.executable, flags=re.I)
+    return f'"{exe}" "{os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cutwillow.pyw")}"'
+
+
+def describe(path):
+    """Everything the window shows about one video."""
+    path = os.path.normpath(path)
+    folder = os.path.dirname(path)
+    items = []
+    for n in sorted(os.listdir(folder), key=str.lower):
+        if VIDEO.search(n):
+            found = notes.load(os.path.join(folder, n))[0]
+            items.append({"name": n, "path": os.path.join(folder, n), "notes": len(found), "open": sum(not x.get("done") for x in found)})
+    mine, damaged = notes.load(path)
+    all_videos = history.videos(folder)
+    st = os.stat(path)
+    return {"path": path, "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
+            "notes": mine, "notesDamaged": damaged, "history": history.lookup(path), "stamp": f"{st.st_size}-{st.st_mtime_ns}",
+            "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"])} for h in all_videos],
+            "stored": history.stored_bytes(folder), "command": command()}
+
+
+class App(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False      # on Windows, reuse would let two programs share the port
+
+    def __init__(self, port=0):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.token = secrets.token_urlsafe(24)
+        self.last_seen = time.time() + 90      # time for the window to open
+        self.busy = 0
+        self.busy_lock = threading.Lock()
+        self.pick_lock = threading.Lock()
+
+    @property
+    def port(self):
+        return self.server_address[1]
+
+    def url(self, video=None):
+        q = {"t": self.token, **({"video": video} if video else {})}
+        return f"http://127.0.0.1:{self.port}/?" + urllib.parse.urlencode(q)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, body, ctype="application/json; charset=utf-8"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.head(code, ctype, len(data))
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def head(self, code, ctype, length, **extra):
+        self.send_response(code)
+        for k, v in {"Content-Type": ctype, "Content-Length": str(length), "Cache-Control": "no-store",
+                     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+                     "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'", **extra}.items():
+            self.send_header(k, v)
+        self.end_headers()
+
+    def file(self, path, ctype=None):
+        size = os.path.getsize(path)
+        ctype = ctype or mimetypes.guess_type(path)[0] or "application/octet-stream"
+        start, end = 0, size - 1
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+        if m and (m[1] or m[2]):
+            if m[1]:
+                start, end = int(m[1]), min(int(m[2]) if m[2] else size - 1, size - 1)
+            else:
+                start = max(0, size - int(m[2]))
+            if start > end:
+                return self.head(416, ctype, 0, **{"Content-Range": f"bytes */{size}"})
+            self.head(206, ctype, end - start + 1, **{"Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end}/{size}"})
+        else:
+            self.head(200, ctype, size, **{"Accept-Ranges": "bytes"})
+        if self.command == "HEAD":
+            return
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = end - start + 1
+            while left > 0 and (chunk := f.read(min(1 << 20, left))):
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    def handle_request_safely(self, run):
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        app = self.server
+        if (self.headers.get("Host") or "") not in (f"127.0.0.1:{app.port}", f"localhost:{app.port}"):
+            return self.reply(403, {"error": "forbidden"})
+        if self.command != "POST" and u.path in STATIC:
+            return self.file(os.path.join(WEB, u.path[1:]), STATIC[u.path])
+        if not secrets.compare_digest(q.get("t", "").encode(), app.token.encode()):
+            return self.reply(403, f"Please open {APP_NAME} from its icon.".encode(), "text/plain")
+        app.last_seen = max(app.last_seen, time.time())
+        with app.busy_lock:
+            app.busy += 1
+        try:
+            run(u.path, q)
+        except (ConnectionError, TimeoutError):
+            pass
+        except AppError as e:
+            self.reply(400, {"error": str(e)})
+        except PermissionError:
+            self.reply(400, {"error": "Windows wouldn't allow that. The folder may be read-only, or the file is open in another program."})
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            self.reply(400, {"error": f"That didn't work: {e}"})
+        finally:
+            app.last_seen = max(app.last_seen, time.time())
+            with app.busy_lock:
+                app.busy -= 1
+
+    def do_GET(self):
+        self.handle_request_safely(self.get)
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        self.handle_request_safely(self.post)
+
+    def video(self, q):
+        p = q.get("path")
+        if not is_video(p) or not os.path.isabs(p):
+            raise AppError("That video can't be found.")
+        return os.path.normpath(p)
+
+    def get(self, path, q):
+        if path == "/":
+            return self.file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
+        if path == "/api/ping":
+            return self.reply(200, {"app": APP_NAME, "version": VERSION})
+        if path == "/api/recent":
+            return self.reply(200, recent())
+        if path == "/api/pick":
+            if not self.server.pick_lock.acquire(blocking=False):
+                return self.reply(200, {"path": None, "busy": True})
+            try:
+                p = pick_dialog(q.get("dir"))
+            finally:
+                self.server.pick_lock.release()
+            return self.reply(200, {"path": p if is_video(p) else None, "notVideo": bool(p) and not is_video(p)})
+        if path == "/api/find":
+            hits = find_file(q.get("name", ""), int(q["size"]) if q.get("size", "").isdigit() else None)
+            return self.reply(200, {"path": hits[0] if hits else None, "count": len(hits)})
+        if path == "/api/open":
+            p = self.video(q)
+            if not q.get("refresh"):
+                recent(p)
+            return self.reply(200, describe(p))
+        if path == "/api/probe":
+            return self.reply(200, probe(self.video(q)))
+        if path == "/media":
+            return self.file(self.video(q))
+        if path == "/version":
+            folder = os.path.dirname(self.video(q))
+            v = history.version(folder, q["key"], int(q["n"]))
+            obj = history.object_path(folder, v["sha256"])
+            if not os.path.isfile(obj):
+                raise AppError("The saved copy of this version is missing.")
+            return self.file(obj, mimetypes.guess_type(v["file"])[0] or "video/mp4")
+        if path == "/still":
+            p, name = self.video(q), q.get("file", "")
+            f = os.path.join(notes.folder(p), name)
+            if re.fullmatch(r'[^\\/:*?"<>|]+\.jpg', name, re.I) and os.path.isfile(f):
+                return self.file(f, "image/jpeg")
+        self.reply(404, {"error": "not found"})
+
+    def post(self, path, q):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY:
+            self.close_connection = True
+            return self.reply(413, {"error": "That's too big to save."})
+        b = json.loads(self.rfile.read(n) or b"{}")
+        p = self.video(q)
+        if path == "/api/note/add":
+            notes.add(p, b.get("text"), b.get("seconds") or 0, b.get("frame"), b.get("duration"))
+        elif path == "/api/note/update":
+            notes.update(p, b["id"], b.get("text"), b.get("done"))
+        elif path == "/api/note/delete":
+            notes.delete(p, b["id"])
+        elif path == "/api/version/save":
+            history.save(p, prompts=b.get("prompts") or [], summary=b.get("summary") or "", resolves=b.get("resolves") or [],
+                         video=b.get("video"), new=bool(b.get("new")), title=b.get("title"), made_by="You")
+        elif path == "/api/version/restore":
+            p, _ = history.restore(os.path.dirname(p), b["key"], int(b["number"]))
+        else:
+            return self.reply(404, {"error": "not found"})
+        self.reply(200, describe(p))
+
+
+def open_window(url):
+    if os.environ.get("CUTWILLOW_NO_WINDOW"):
+        return
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+        for exe in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
+            if base and os.path.exists(os.path.join(base, exe)):
+                return subprocess.Popen([os.path.join(base, exe), f"--app={url}", "--window-size=1440,900"])
+    exe = shutil.which("google-chrome") or shutil.which("chromium")
+    if exe:
+        return subprocess.Popen([exe, f"--app={url}"])
+    webbrowser.open(url)
+
+
+def running(session):
+    try:
+        s = read_json(session)
+        url = f"http://127.0.0.1:{int(s['port'])}/"
+        with urllib.request.urlopen(f"{url}api/ping?t={s['token']}", timeout=1.5) as r:
+            if json.load(r).get("app") == APP_NAME:
+                return url + "?t=" + s["token"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def run(video=None, idle=180):
+    session = os.path.join(data_dir(), "session.json")
+    if url := running(session):
+        return open_window(url + ("&" + urllib.parse.urlencode({"video": video}) if video else ""))
+    for port in PORTS:
+        try:
+            app = App(port)
+            break
+        except OSError:
+            continue
+    else:
+        app = App(0)
+    write_atomic(session, json.dumps({"port": app.port, "token": app.token}))
+    threading.Thread(target=app.serve_forever, daemon=True).start()
+    open_window(app.url(video))
+    last = time.time()
+    while app.busy or time.time() - app.last_seen < idle:      # the window checks in every few seconds
+        time.sleep(5)
+        if time.time() - last > 30:      # the computer was asleep: give the window time to check in
+            app.last_seen = time.time()
+        last = time.time()
+    app.shutdown()

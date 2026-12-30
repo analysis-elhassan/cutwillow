@@ -1,0 +1,239 @@
+"""Run: python -m unittest discover -s tests   (needs ffmpeg only for the frame-rate test)"""
+import base64, contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, unittest, urllib.error, urllib.parse, urllib.request
+from unittest import mock
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from cutwillow import cli, files, history, notes, server
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.dir = os.path.join(t.name, "My vidéos & cuts")
+        os.mkdir(self.dir)
+        p = mock.patch.dict(os.environ, {"CUTWILLOW_DATA": os.path.join(t.name, "data")})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def video(self, name="Cut.mp4", data=b"one"):
+        path = os.path.join(self.dir, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def bytes(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+
+class Notes(Base):
+    def test_opens_frame_notes_files_and_keeps_unknown_fields(self):
+        v = self.video()
+        p = os.path.join(self.dir, "Review Notes", "Cut - notes.json")
+        files.write_json(p, {"video": "Cut.mp4", "path": v, "duration": 4, "extra": 1,
+                             "notes": [{"id": "a", "seconds": 1, "time": "0:01.0", "text": "old", "done": False, "frame": None, "mine": 2}]})
+        notes.add(v, "new", 0.5, base64.b64encode(b"jpg").decode())
+        d = files.read_json(p)
+        self.assertEqual([n["text"] for n in d["notes"]], ["new", "old"])
+        self.assertEqual((d["extra"], d["notes"][1]["mine"], d["duration"]), (1, 2, 4))
+        self.assertEqual(self.bytes(os.path.join(self.dir, "Review Notes", d["notes"][0]["frame"])), b"jpg")
+
+    def test_damaged_file_is_reported_and_kept(self):
+        v = self.video()
+        p = os.path.join(self.dir, "Review Notes", "Cut - notes.json")
+        files.write_atomic(p, '{"notes": [{"id"')
+        self.assertEqual(notes.load(v), ([], True))
+        notes.add(v, "hello", 1)
+        kept = [f for f in os.listdir(os.path.dirname(p)) if ".damaged-" in f]
+        self.assertEqual(self.bytes(os.path.join(os.path.dirname(p), kept[0])), b'{"notes": [{"id"')
+        self.assertEqual(len(notes.load(v)[0]), 1)
+
+    def test_same_name_different_type_do_not_share_notes(self):
+        a, b = self.video("Cut.mp4"), self.video("Cut.mov")
+        notes.add(a, "for mp4", 1)
+        self.assertEqual(notes.load(b), ([], False))
+        notes.add(b, "for mov", 1)
+        self.assertEqual([notes.load(x)[0][0]["text"] for x in (a, b)], ["for mp4", "for mov"])
+
+    def test_many_writers_lose_nothing(self):
+        v = self.video()
+        ts = [threading.Thread(target=notes.add, args=(v, f"n{i}", i)) for i in range(12)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(len(notes.load(v)[0]), 12)
+
+    def test_clock_rounds_into_the_next_minute(self):
+        self.assertEqual([files.clock(x) for x in (0, 9.94, 59.96, 61.2)], ["0:00.0", "0:09.9", "1:00.0", "1:01.2"])
+
+
+class History(Base):
+    def test_overwritten_file_can_be_brought_back_exactly(self):
+        v = self.video(data=b"first")
+        key, _ = history.save(v)
+        self.video(data=b"second!")
+        self.assertIsNone(history.lookup(v)["current"])
+        history.save(v, ["shorter intro"], changes=["0:01 cut the pause"])
+        dest, r = history.restore(self.dir, key, 1)
+        self.assertEqual(self.bytes(dest), b"first")
+        self.assertEqual(self.bytes(v), b"second!")
+        self.assertEqual((r["number"], r["kind"], r["from"]), (3, "restore", 1))
+        self.assertEqual(history.lookup(dest)["current"], 3)
+        self.assertEqual(history.version(self.dir, key, 2)["prompts"], ["shorter intro"])
+        self.assertEqual(sum(len(f) for _, _, f in os.walk(os.path.join(self.dir, ".cutwillow", "objects"))), 2)
+        again, _ = history.restore(self.dir, key, 3)
+        self.assertEqual(os.path.basename(again), "Cut (V4, from V3).mp4")
+
+    def test_later_version_needs_a_prompt_and_a_change(self):
+        v = self.video()
+        history.save(v)
+        with self.assertRaisesRegex(files.AppError, "Say what was asked"):
+            history.save(v)
+        with self.assertRaisesRegex(files.AppError, "Nothing changed"):
+            history.save(v, ["again"])
+        self.assertEqual(len(history.lookup(v)["versions"]), 1)
+
+    def test_unrelated_video_is_never_guessed_into_a_history(self):
+        history.save(self.video("A.mp4"))
+        b = self.video("B.mp4", b"bee")
+        with self.assertRaisesRegex(files.AppError, "--video a, or --new"):
+            history.save(b, ["x"])
+        self.assertEqual(history.save(b, new=True)[0], "b")
+
+    def test_saving_a_fix_closes_the_note_on_the_earlier_file(self):
+        a = self.video("Rev 1.mp4")
+        history.save(a, title="Episode 21")
+        n = notes.add(a, "logo too small", 2)[0]
+        b = self.video("Rev 2.mp4", b"two")
+        with self.assertRaisesRegex(files.AppError, "No note with id nope"):
+            history.save(b, ["fix"], resolves=["nope"], video="episode-21")
+        _, r = history.save(b, ["fix my notes"], resolves=[n["id"]], video="Episode 21")
+        self.assertEqual((r["number"], r["resolved"][0]["text"]), (2, "logo too small"))
+        after = notes.load(a)[0][0]
+        self.assertEqual((after["done"], after["fixedIn"]), (True, 2))
+
+    def test_damaged_saved_copy_is_found_and_not_restored(self):
+        v = self.video()
+        key, r = history.save(v)
+        with open(history.object_path(self.dir, r["sha256"]), "wb") as f:
+            f.write(b"bad")
+        self.assertEqual(len(history.verify(self.dir)), 1)
+        with self.assertRaisesRegex(files.AppError, "damaged"):
+            history.restore(self.dir, key, 1)
+        self.assertEqual(sorted(f for f in os.listdir(self.dir) if f.endswith(".mp4")), ["Cut.mp4"])
+
+    def test_full_disk_stops_before_writing(self):
+        v = self.video()
+        with mock.patch("shutil.disk_usage", return_value=mock.Mock(free=1000)):
+            with self.assertRaisesRegex(files.AppError, "Not enough disk space"):
+                history.save(v)
+        self.assertEqual(history.videos(self.dir), [])
+
+    def test_two_saves_at_once_get_two_numbers(self):
+        v = self.video()
+        history.save(v)
+        paths = [self.video(f"r{i}.mp4", b"r%d" % i) for i in range(5)]
+        ts = [threading.Thread(target=history.save, args=(p, ["go"]), kwargs={"video": "cut"}) for p in paths]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual([x["number"] for x in history.versions(self.dir, "cut")], [1, 2, 3, 4, 5, 6])
+
+    def test_history_from_an_early_build_still_opens(self):
+        v = self.video()
+        history.save(v)
+        os.rename(os.path.join(self.dir, ".cutwillow"), os.path.join(self.dir, ".cutloom"))
+        self.video(data=b"two")
+        self.assertEqual(history.save(v, ["more"])[1]["number"], 2)
+        self.assertEqual(history.verify(self.dir), [])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, ".cutwillow")))
+
+    def test_keys_cannot_leave_the_folder(self):
+        for bad in ("../x", "a/b", "..", "", "A"):
+            with self.assertRaises(files.AppError):
+                history.versions(self.dir, bad)
+
+
+class Server(Base):
+    def setUp(self):
+        super().setUp()
+        self.app = server.App()
+        threading.Thread(target=self.app.serve_forever, daemon=True).start()
+        self.addCleanup(self.app.server_close)
+        self.addCleanup(self.app.shutdown)
+
+    def ask(self, route, body=None, headers={}, **q):
+        q.setdefault("t", self.app.token)
+        r = urllib.request.Request(f"http://127.0.0.1:{self.app.port}{route}?" + urllib.parse.urlencode(q),
+                                   data=None if body is None else json.dumps(body).encode(), headers=headers)
+        try:
+            with urllib.request.urlopen(r, timeout=10) as x:
+                return x.status, x.read()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read()
+
+    def test_needs_the_secret_and_the_right_host(self):
+        self.assertEqual(self.ask("/api/recent", t="wrong")[0], 403)
+        self.assertEqual(self.ask("/api/recent", headers={"Host": "evil.example"})[0], 403)
+        self.assertEqual(self.ask("/api/recent")[0], 200)
+        self.assertIn(b"<title>Cutwillow", self.ask("/")[1])
+
+    def test_ranges(self):
+        v = self.video(data=b"0123456789")
+        for ask, want in {"bytes=2-4": (206, b"234"), "bytes=-3": (206, b"789"), "bytes=-99": (206, b"0123456789"), "bytes=50-": (416, b"")}.items():
+            self.assertEqual(self.ask("/media", path=v, headers={"Range": ask}), want)
+
+    def test_review_loop(self):
+        v = self.video("Rev 1.mp4")
+        self.assertEqual(self.ask("/api/version/save", {"new": True, "prompts": [""]}, path=v)[0], 200)
+        d = json.loads(self.ask("/api/note/add", {"text": "fix", "seconds": 1}, path=v)[1])
+        w = self.video("Rev 2.mp4", b"two")
+        d = json.loads(self.ask("/api/version/save", {"video": "rev-1", "prompts": ["fix it"], "resolves": [d["notes"][0]["id"]]}, path=w)[1])
+        self.assertEqual(d["history"]["current"], 2)
+        self.assertEqual(self.ask("/version", path=w, key="rev-1", n=1), (200, b"one"))
+        self.assertEqual(json.loads(self.ask("/api/open", path=v)[1])["notes"][0]["fixedIn"], 2)
+        code, body = self.ask("/api/version/save", {"prompts": ["x"]}, path=w)
+        self.assertEqual((code, "Nothing changed" in json.loads(body)["error"]), (400, True))
+
+    def test_only_videos_and_stills_are_served(self):
+        v = self.video()
+        secret = os.path.join(self.dir, "secret.txt")
+        files.write_atomic(secret, "x")
+        self.assertEqual(self.ask("/media", path=secret)[0], 400)
+        self.assertEqual(self.ask("/still", path=v, file="../secret.txt")[0], 404)
+
+
+class Commands(Base):
+    def run_cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(args))
+        return code, out.getvalue() + err.getvalue()
+
+    def test_assistant_workflow(self):
+        a = self.video("Rev 1.mp4")
+        self.assertEqual(self.run_cli("save", a, "--new")[0], 0)
+        n = notes.add(a, "trop long ✂", 3)[0]
+        self.assertIn(n["id"], self.run_cli("notes", a)[1])
+        b = self.video("Rev 2.mp4", b"two")
+        code, out = self.run_cli("save", b, "--video", "rev-1", "--prompt", "cut it", "--resolves", n["id"], "--by", "Claude")
+        self.assertEqual((code, "V2" in out), (0, True), out)
+        self.assertIn("No open notes", self.run_cli("notes", a)[1])
+        self.assertIn("asked: cut it", self.run_cli("log", self.dir)[1])
+        self.assertIn("intact", self.run_cli("verify", self.dir)[1])
+        self.assertEqual(self.run_cli("save", a + "x")[0], 1)
+
+    def test_launcher_runs_from_another_folder(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        r = subprocess.run([sys.executable, os.path.join(root, "cutwillow.pyw"), "guide"], cwd=self.dir, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("cutwillow.pyw", r.stdout)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg is not installed")
+    def test_frame_rate(self):
+        p = os.path.join(self.dir, "t.mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:r=24:d=1", p], check=True)
+        self.assertEqual(files.probe(p)["fps"], 24)
+
+
+if __name__ == "__main__":
+    unittest.main()

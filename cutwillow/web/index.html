@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cutwillow</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="drop">Drop the video to open it</div>
+<header>
+  <h1><img src="icon.svg" alt="">Cutwillow</h1>
+  <button class="gold" id="pickBtn">Open video</button>
+  <button id="saveVersionBtn" hidden>Save as version</button>
+  <button id="compareBtn" hidden>Compare versions</button>
+  <button id="askBtn" hidden title="Copies a message to paste into Claude or another assistant">Ask for a new version</button>
+  <span id="status" role="status">Private: everything stays on this computer.</span>
+</header>
+<main>
+  <nav id="list" aria-label="Videos in this folder"></nav>
+  <section id="stage">
+    <div id="banner" hidden><span id="bannerText"></span><button id="backBtn">Back to the current file</button></div>
+    <div id="videoWrap">
+      <video id="v" controls hidden></video>
+      <div id="empty">Drag a video into this window,<br>or click the button below.<br><button class="gold big" id="pickBtn2">Open video</button></div>
+    </div>
+    <div id="bar" title="Click to jump. Yellow marks are your notes."><div class="fill" id="fill"></div></div>
+    <div class="controls">
+      <button id="playBtn">Play / Pause</button>
+      <button id="back5">Back 5s</button>
+      <button id="fwd5">Forward 5s</button>
+      <button id="slow">Speed 1×</button>
+      <span class="time" id="time">0:00.0 / 0:00.0</span>
+      <button class="gold" id="noteBtn">Note here (N)</button>
+    </div>
+  </section>
+  <aside id="side">
+    <div id="tabs" role="tablist">
+      <button role="tab" id="tabNotes" aria-controls="notesPane" aria-selected="true">Notes</button>
+      <button role="tab" id="tabVersions" aria-controls="versionsPane" aria-selected="false">Versions</button>
+    </div>
+    <div id="notesPane" role="tabpanel" aria-labelledby="tabNotes">
+      <div id="compose">
+        <label for="noteText">New note at <b id="noteAt">0:00.0</b></label>
+        <textarea id="noteText" placeholder="Press Win+H and talk, or type your idea…"></textarea>
+        <div class="controls"><button class="gold" id="saveNote">Save note (Ctrl+Enter)</button><button id="cancelNote">Cancel</button></div>
+        <div class="hint"><kbd>N</kbd> note &nbsp; <kbd>Space</kbd> play/pause &nbsp; <kbd>←</kbd><kbd>→</kbd> 5s &nbsp; <kbd>,</kbd><kbd>.</kbd> one frame</div>
+      </div>
+      <div id="notes" class="scroll"></div>
+    </div>
+    <div id="versionsPane" role="tabpanel" aria-labelledby="tabVersions" hidden>
+      <input id="search" type="search" placeholder="Search prompts and changes" aria-label="Search prompts and changes">
+      <div id="versions" class="scroll"></div>
+      <div class="hint" id="stored"></div>
+    </div>
+  </aside>
+</main>
+
+<dialog id="saveDialog">
+  <form method="dialog">
+    <h2>Save as version</h2>
+    <p id="saveWhat"></p>
+    <label id="intoRow">This video is <select id="into"></select></label>
+    <label>What was asked for? <textarea id="savePrompt" placeholder="Make the intro shorter"></textarea></label>
+    <label>Short summary (optional) <input id="saveSummary" type="text"></label>
+    <fieldset id="fixes"><legend>Notes this version fixes</legend><div id="fixList"></div></fieldset>
+    <p class="error" id="saveError" role="alert"></p>
+    <div class="controls"><button class="gold" id="saveGo" type="button">Save version</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="compare">
+  <div class="pair">
+    <div><select id="selA" aria-label="Left version"></select><video id="a" playsinline></video><p id="infoA"></p></div>
+    <div><select id="selB" aria-label="Right version"></select><video id="b" playsinline muted></video><p id="infoB"></p></div>
+  </div>
+  <input id="cmpSeek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Position in both videos">
+  <div class="controls">
+    <button class="gold" id="cmpPlay">Play both</button>
+    <button id="cmpSound">Sound: left</button>
+    <span class="time" id="cmpTime"></span>
+    <button id="cmpClose">Close</button>
+  </div>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
