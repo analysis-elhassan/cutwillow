@@ -5,6 +5,7 @@ from . import APP_NAME, VERSION, history, library, notes, project, sample, setup
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+WHO = {"app": APP_NAME, "version": VERSION, "from": os.path.dirname(os.path.abspath(__file__))}
 HOME = os.path.expanduser("~")
 PORTS = range(8791, 8811)      # Frame Notes uses 8790, so both can be open
 MAX_BODY = 25 * 1024 * 1024
@@ -217,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             return self.file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
         if path == "/api/ping":
-            return self.reply(200, {"app": APP_NAME, "version": VERSION})
+            return self.reply(200, WHO)
         if path == "/api/tour":
             return self.reply(200, {"seen": sample.seen()})
         if path == "/api/recent":
@@ -339,7 +340,7 @@ def running(session):
         s = read_json(session)
         url = f"http://127.0.0.1:{int(s['port'])}/"
         with urllib.request.urlopen(f"{url}api/ping?t={s['token']}", timeout=1.5) as r:
-            if json.load(r) == {"app": APP_NAME, "version": VERSION}:      # after an update, don't reuse the old one
+            if json.load(r) == WHO:      # another version, or another copy of the app, is not reused
                 return url + "?t=" + s["token"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
