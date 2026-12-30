@@ -1,7 +1,7 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, history, library, notes, project, setup
+from . import APP_NAME, VERSION, history, library, notes, project, sample, setup
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -95,7 +95,7 @@ def describe(path):
         mine_history["origin"] = history.origin(past)
     all_videos = history.videos(folder)
     st = os.stat(path)
-    return {"path": path, "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
+    return {"path": path, "sample": sample.inside(path), "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
             "notes": mine, "notesDamaged": damaged, "history": mine_history, "stamp": f"{st.st_size}-{st.st_mtime_ns}",
             "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"]),
                            "open": history.open_notes(folder, h["versions"], len(h["versions"]))} for h in all_videos],
@@ -218,6 +218,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
         if path == "/api/ping":
             return self.reply(200, {"app": APP_NAME, "version": VERSION})
+        if path == "/api/tour":
+            return self.reply(200, {"seen": sample.seen()})
         if path == "/api/recent":
             return self.reply(200, recent())
         if path == "/api/pick":
@@ -236,7 +238,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/open":
             p = self.video(q)
             if not q.get("refresh"):
-                recent(p)
+                if not sample.inside(p):
+                    recent(p)
             return self.reply(200, describe(p))
         if path == "/api/library":
             return self.reply(200, [{**x, "blanks": library.blanks(x["text"])} for x in library.items()])
@@ -282,6 +285,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"ok": True})
         if path == "/api/library/use":
             return self.reply(200, library.use(b["id"], b.get("values"), b.get("title"), command=command()))
+        if path == "/api/tour":
+            if b.get("done"):
+                sample.done()
+                return self.reply(200, {"ok": True})
+            return self.reply(200, {"video": sample.ready()})
         if path == "/api/setup":
             return self.reply(200, {"changed": setup.set_up(b["folder"], command(), remove=bool(b.get("remove")))})
         p = self.video(q)

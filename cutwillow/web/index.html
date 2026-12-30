@@ -21,6 +21,7 @@
   <span class="priv">Private, on this computer</span>
   <button class="gold" id="saveVersionBtn" hidden>Save as version</button>
   <button class="line" id="libraryBtn">Saved requests</button>
+  <button class="line" id="helpBtn" title="Shows you around, step by step">Help</button>
   <button class="line" id="focusBtn" aria-pressed="false" hidden>Hide panels (F)</button>
 </header>
 
@@ -85,6 +86,17 @@
   </aside>
 </main>
 <div id="toast" role="status" hidden></div>
+
+<div id="tour" hidden>
+  <div id="dim"></div>
+  <div id="spots"></div>
+  <div id="tip" role="dialog" aria-modal="true" aria-labelledby="tipTitle" aria-describedby="tipText">
+    <p id="tipCount"></p>
+    <h2 id="tipTitle"></h2>
+    <div id="tipText"></div>
+    <div class="acts"><button class="gold" id="tipNext"></button><button class="line" id="tipBack">Back</button><div class="sp"></div><button id="tipSkip"></button></div>
+  </div>
+</div>
 
 <dialog id="saveDialog">
   <form method="dialog">

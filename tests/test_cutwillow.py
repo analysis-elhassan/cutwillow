@@ -465,6 +465,19 @@ class Server(Base):
         code, body = self.ask("/api/version/save", {"prompts": ["x"]}, path=w)
         self.assertEqual((code, "Nothing changed" in json.loads(body)["error"]), (400, True))
 
+    def test_tour_and_its_sample_film(self):
+        self.assertEqual(self.ask("/api/tour"), (200, b'{"seen": false}'))
+        film = json.loads(self.ask("/api/tour", {})[1])["video"]
+        d = json.loads(self.ask("/api/open", path=film)[1])
+        self.assertEqual((d["sample"], d["history"]["current"], len(d["history"]["versions"])), (True, 3, 3))
+        self.assertEqual([(n["version"], n["done"]) for n in d["history"]["notes"]], [(1, True), (1, True), (1, False)])
+        self.assertEqual(json.loads(self.ask("/api/recent")[1]), [])      # the sample isn't one of your videos
+        notes.add(film, "mine", 1)
+        self.assertEqual(json.loads(self.ask("/api/tour", {})[1])["video"], film)
+        self.assertEqual(notes.load(film)[0][0]["text"], "mine")      # seeing the tour again keeps what you did
+        self.ask("/api/tour", {"done": True})
+        self.assertEqual(self.ask("/api/tour"), (200, b'{"seen": true}'))
+
     def test_thumbnails_and_notes_of_earlier_versions(self):
         v = self.video("Rev 1.mp4")
         self.ask("/api/version/save", {"new": True}, path=v)

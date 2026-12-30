@@ -43,6 +43,8 @@ With Python 3.10 or newer, and nothing else to install:
 
 ## How it works
 
+The first time you open Cutwillow, a one-minute tour shows you these steps on a sample film. Press **Help** to see it again.
+
 1. Open a video and press **Save as version**. That's V1.
 2. Pause where something is wrong, press **N**, write a note, and draw on the picture if it helps.
 3. Press **Copy request for your assistant** and paste it there.

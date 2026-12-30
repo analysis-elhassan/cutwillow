@@ -30,6 +30,8 @@ with tempfile.TemporaryDirectory() as d:
             time.sleep(0.2)
         with open(session) as f:
             s = json.load(f)
+        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{s['port']}/api/tour?t={s['token']}", data=b"{}"), timeout=30) as r:
+            assert os.path.isfile(json.load(r)["video"]), "the sample film for the tour"
         for page, want in (("/", b"Cutwillow"), ("/app.js", b"compare"), ("/icon.svg", b"<svg"), ("/api/open", b'"current": 2')):
             q = urllib.parse.urlencode({"t": s["token"], "path": video})
             with urllib.request.urlopen(f"http://127.0.0.1:{s['port']}{page}?{q}", timeout=10) as r:

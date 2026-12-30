@@ -5,6 +5,7 @@ Review Notes/
 dist/
 build/
 *.mp4
+!cutwillow/sample/*.mp4
 *.mov
 *.webm
 *.mkv

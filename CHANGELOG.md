@@ -7,7 +7,8 @@
 - Ask to undo a single change. Mark the best version, or say why one didn't work; later requests mention it.
 - Open notes follow along to the next version until they are fixed.
 - A message with "See it" and "Compare" when an assistant saves a new version.
-- Quick words for notes, larger text, and a first screen that explains the three steps.
+- A short tour on a sample film the first time you open Cutwillow. Press Help to see it again.
+- Quick words for notes and larger text.
 - A version can say how it was made (`--made`).
 - Draw arrows, boxes and pen marks on a frame. They are saved on the note's still, and described in words for the assistant.
 - Keep the project files with each version. Passwords and keys are left out.

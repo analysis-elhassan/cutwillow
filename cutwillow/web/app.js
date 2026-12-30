@@ -439,9 +439,11 @@ function renderTray() {
   $("compose").hidden = pendingAt === null; $("request").hidden = pendingAt !== null;
   if (old) return void $("request").replaceChildren(el("p", { textContent: `V${x.number} is only in the history now. Bring it back to write notes on it or work from it.` }), el("button", { className: "gold wide", textContent: "Bring back V" + x.number, onclick: () => bringBack(x) }));
   if (cmp) return void $("request").replaceChildren(el("p", { textContent: `Press N to write a note on V${x.number} at this moment.` }));
-  if (!n && !u) return void $("request").replaceChildren(el("p", { textContent: "No open notes. Add one, and your next request is written here." }));
+  const next = el("b", { textContent: "Next: " });
+  if (!n && !u && !x) return void $("request").replaceChildren(el("p", {}, next, "save this video as a version, so you can always come back to it."), el("button", { className: "gold wide", textContent: "Save as version", onclick: () => $("saveVersionBtn").click() }));
+  if (!n && !u) return void $("request").replaceChildren(el("p", {}, next, "play the video. Where something looks wrong, press N and say what to change."));
   const opened = $("request").querySelector("details")?.open;
-  $("request").replaceChildren(el("p", {}, el("b", { textContent: [n && count(n, "open note"), u && `${count(u, "change")} to undo`].filter(Boolean).join(" and ") }), " will go into the next version."),
+  $("request").replaceChildren(el("p", {}, el("b", { textContent: [n && count(n, "open note"), u && `${count(u, "change")} to undo`].filter(Boolean).join(" and ") }), " will go into the next version. Paste the message into your assistant, such as Claude Code."),
     el("button", { className: "gold wide", textContent: "Copy request for your assistant", onclick: () => copy(message(), "Request copied. Paste it into your assistant (Ctrl+V).") }),
     el("details", { open: !!opened }, el("summary", { textContent: "See the message" }), el("pre", { textContent: message() })));
 }
@@ -836,8 +838,125 @@ $("libAdd").onclick = () => libraryAct(async () => {
   await openLibrary();
 });
 
+/* ---------- the tour: one real round on a sample film ---------- */
+const DEMO = "Move the caption up a little";
+const para = text => el("p", { textContent: text });
+/* Six steps, one idea each. at: what is lit up while the step shows. before: does the step for you, so you see it happen. */
+const STEPS = [
+  { title: "Welcome to Cutwillow", next: "Show me how", skip: "Skip",
+    text: () => [para("Your AI assistant edits the video. Cutwillow helps you tell it what to fix, and keeps every version safe."), para("Let's try it once on a sample film. It takes a minute, and you can't break anything.")] },
+  { at: ["#screen", "#playBtn"], title: "Watch your video", text: () => [para("Press Play and look for anything you want changed. Here, the caption is too low.")],
+    before: () => go(4.4) },
+  { at: ["#noteBtn"], title: "Something wrong? Press here", text: () => [para("The video stops, so your assistant knows the exact moment you mean.")] },
+  { at: ["#compose", "#screen"], title: "Say what to change", text: () => [para("Write it in your own words. You can also draw on the picture to show where. We did one for you.")],
+    before: async () => { await startNote(); $("noteText").value = DEMO; shapes = [{ tool: "box", points: [[0.225, 0.75], [0.775, 0.91]] }]; showInk(); }, undo: () => cancelNote() },
+  { at: ["#request"], title: "Give it to your assistant", text: () => [para("Press this button, then paste into your assistant, such as Claude Code. It makes the new version for you.")],
+    before: async () => { if (pendingAt === null) return; if (openNotes().some(n => n.text === DEMO)) cancelNote(); else { await saveNote(); status(""); } } },
+  { at: ["#rail"], title: "Your new version appears here", text: () => [para("The newest is on top. Older ones stay, so you can always go back.")] },
+  { at: ["#screen", "#mode"], title: "Compare old and new", text: () => [para("Press Compare, then drag the line to see what changed.")],
+    before: async () => { how = "wipe"; setCompare(true); go(1.5); slideDemo(); }, after: () => { if (cmp) return watch(me(), 4.4); } },
+  { title: "You're ready", next: "Open my video", skip: "Stay with the sample", last: true,
+    text: () => [el("ol", {}, el("li", { textContent: "Open your video and save it as a version." }), el("li", { textContent: "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Press Help to see this again.")] },
+];
+let tourAt = -1, tourBack = null, tourBusy = false;
+const touring = () => tourAt >= 0;
+async function slideDemo() {      // the line moves by itself for a moment, to show what it does
+  const until = performance.now() + 2400, mine = tourAt;
+  if (matchMedia("(prefers-reduced-motion:reduce)").matches) return;
+  const move = now => {
+    if (tourAt !== mine || !cmp) return;
+    wipe = 50 + 30 * Math.sin(Math.max(0, until - now) / 2400 * Math.PI * 2);
+    $("picA").style.clipPath = `inset(0 ${100 - wipe}% 0 0)`; $("wipeBar").style.left = wipe + "%"; $("wipe").value = wipe;
+    if (now < until) requestAnimationFrame(move);
+  };
+  requestAnimationFrame(move);
+}
+async function startTour() {
+  if (touring()) return;
+  menu(false); cancelNote();
+  tourBack = info && !info.sample ? { path: info.path, at: v.currentTime } : null;
+  $("tour").hidden = false;
+  await showStep(0);
+}
+async function showStep(i) {
+  if (tourBusy) return;
+  tourBusy = true;
+  try {
+    const s = STEPS[i];
+    if (i === 1 && !info?.sample) {
+      const r = await call("api/tour", {}, {});
+      await openPath(r.video);
+      if (info?.path !== r.video) throw new Error("The sample film couldn't be opened.");
+      if (document.body.classList.contains("focus")) togglePanels();
+      if (v.readyState < 2) await new Promise(ok => { v.addEventListener("loadeddata", ok, { once: true }); setTimeout(ok, 5000); });
+    }
+    tourAt = i;
+    await s.before?.();
+    $("tipCount").textContent = i && !s.last ? `Step ${i} of ${STEPS.length - 2}` : ""; $("tipCount").hidden = !i || !!s.last;
+    $("tipTitle").textContent = s.title; $("tipText").replaceChildren(...s.text());
+    $("tipNext").textContent = s.last && tourBack ? "Back to my video" : s.next || "Next"; $("tipSkip").textContent = s.skip || "Stop the tour"; $("tipBack").hidden = !i || !!s.last;
+    $("tip").classList.toggle("wide", !s.at);
+    placeTip(true);
+    $("tip").classList.remove("new"); void $("tip").offsetWidth; $("tip").classList.add("new");
+    $("tipNext").focus({ preventScroll: true });
+  } catch (e) { tourBusy = false; await endTour(); status(e.message); }
+  tourBusy = false;
+}
+function placeTip(scroll) {
+  if (!touring()) return;
+  const lit = (STEPS[tourAt].at || []).map(q => document.querySelector(q)), tip = $("tip"), W = innerWidth, H = innerHeight, gap = 14;
+  if (scroll) lit.forEach(t => t.scrollIntoView({ block: "nearest" }));
+  const boxes = lit.map(t => { const r = t.getBoundingClientRect(); return { l: Math.max(3, r.left - 6), t: Math.max(3, r.top - 6), r: Math.min(W - 3, r.right + 6), b: Math.min(H - 3, r.bottom + 6) }; }).filter(x => x.r > x.l && x.b > x.t);
+  const c = 10, hole = x => `M${x.l + c} ${x.t}H${x.r - c}a${c} ${c} 0 0 1 ${c} ${c}V${x.b - c}a${c} ${c} 0 0 1 ${-c} ${c}H${x.l + c}a${c} ${c} 0 0 1 ${-c} ${-c}V${x.t + c}a${c} ${c} 0 0 1 ${c} ${-c}Z`;
+  $("dim").style.clipPath = `path(evenodd, "M0 0H${W}V${H}H0Z${boxes.map(hole).join("")}")`;
+  $("spots").replaceChildren(...boxes.map(x => { const s = el("div", { onclick: () => moveTour(1) }); Object.assign(s.style, { left: x.l + "px", top: x.t + "px", width: x.r - x.l + "px", height: x.b - x.t + "px" }); return s; }));
+  /* Beside, above or below what is lit; the place that covers the least of it wins. */
+  const w = tip.offsetWidth, h = tip.offsetHeight, places = [[(W - w) / 2, (H - h) / 2]];
+  if (boxes.length) places.length = 0;
+  for (const x of boxes) for (const y of [x.t, (x.t + x.b - h) / 2, x.b - h]) places.push([x.r + gap, y], [x.l - gap - w, y]);
+  for (const x of boxes) for (const l of [x.r - w, (x.l + x.r - w) / 2, x.l]) places.push([l, x.t - gap - h], [l, x.b + gap]);
+  for (const x of boxes.slice(0, 1)) places.push([x.r - w - 12, x.t + 12]);
+  const fit = (n, most) => Math.min(Math.max(12, n), Math.max(12, most)), covers = ([l, t]) => boxes.reduce((s, x) => s + Math.max(0, Math.min(l + w, x.r) - Math.max(l, x.l)) * Math.max(0, Math.min(t + h, x.b) - Math.max(t, x.t)), 0);
+  const spots = places.map(([l, t]) => [fit(l, W - w - 12), fit(t, H - h - 12)]), [l, t] = spots.reduce((best, q) => covers(q) < covers(best) - 1 ? q : best);
+  tip.style.left = l + "px"; tip.style.top = t + "px";
+}
+async function moveTour(by) {
+  if (tourBusy || !touring()) return;
+  const s = STEPS[tourAt];
+  if (by > 0 && s.last) { await endTour(false); return tourBack ? openPath(tourBack.path, tourBack.at) : pick(); }
+  await s.after?.();
+  if (by < 0) await s.undo?.();
+  await showStep(tourAt + by);
+}
+async function endTour(goBack = true) {
+  const s = STEPS[tourAt], left = tourAt;
+  tourAt = -1; $("tour").hidden = true;
+  await s?.after?.();
+  if (pendingAt !== null) cancelNote();
+  call("api/tour", {}, { done: true }).catch(() => {});
+  if (goBack && tourBack && !(s?.last)) await openPath(tourBack.path, tourBack.at);
+  else if (!left) $("pickBtn").focus();
+}
+$("tipNext").onclick = () => moveTour(1);
+$("tipBack").onclick = () => moveTour(-1);
+$("tipSkip").onclick = () => endTour();
+$("helpBtn").onclick = startTour;
+addEventListener("resize", () => placeTip(false));
+$("tour").addEventListener("keydown", e => {
+  if (e.key === "Tab") {      // stay inside the card
+    const all = [...$("tip").querySelectorAll("button:not([hidden])")], i = all.indexOf(document.activeElement);
+    e.preventDefault(); all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus();
+  }
+});
+
 /* ---------- keyboard ---------- */
 document.addEventListener("keydown", e => {
+  if (touring()) {
+    if (e.key === "Escape") endTour();
+    else if (e.key === "ArrowRight") moveTour(1);
+    else if (e.key === "ArrowLeft" && tourAt && !STEPS[tourAt].last) moveTour(-1);
+    return;
+  }
   if (document.querySelector("dialog[open]")) return;
   const k = e.key.toLowerCase();
   if (/^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName) && e.target.type !== "range") {
@@ -862,7 +981,7 @@ setInterval(async () => {
   try {
     if (!info) return void await call("api/ping");
     const path = info.path, d = await call("api/open", { path, refresh: 1 });
-    if (!info || info.path !== path || document.querySelector("dialog[open]") || document.activeElement?.id === "why") return;
+    if (!info || info.path !== path || document.querySelector("dialog[open]") || document.activeElement?.id === "why" || touring()) return;
     const { stamp } = info, before = all().length, had = new Set(info.videos.map(f => f.path));
     if (JSON.stringify(d) === JSON.stringify(info)) return;
     const wasOld = old?.number;
@@ -882,7 +1001,13 @@ setInterval(async () => {
 }, 5000);
 
 (async () => {
-  if (qs.get("video")) return openPath(qs.get("video"));
+  const { seen } = await call("api/tour");
+  if (qs.get("video")) {
+    await openPath(qs.get("video"));
+    if (!seen) startTour();
+    return;
+  }
+  if (!seen) startTour();
   const r = await call("api/recent");
   if (r.length) $("recent").replaceChildren("Recent videos", ...r.slice(0, 5).map(p => el("button", { textContent: base(p), title: p, onclick: () => openPath(p) })));
 })();
