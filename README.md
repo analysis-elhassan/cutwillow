@@ -28,11 +28,9 @@ Cutwillow doesn't cut video itself. Your assistant makes the edit; Cutwillow car
 
 ## Install (Windows 10 and 11)
 
-> The installer is being tested. Until it appears under Releases, [run Cutwillow from the code](#or-run-it-from-the-code).
+Download [Cutwillow-Setup.exe](https://github.com/analysis-elhassan/cutwillow/releases/latest/download/Cutwillow-Setup.exe) and open it. You don't need Python or an administrator account.
 
-Download `Cutwillow-Setup.exe` from [Releases](../../releases) and open it. You don't need Python or an administrator account.
-
-Windows may say "Windows protected your PC", because the installer isn't signed yet. You can compare its SHA-256 with the one on the release page before choosing **More info**, then **Run anyway**.
+Windows may say "Windows protected your PC", because the installer isn't signed yet. You can compare its SHA-256 with the one on the [release page](../../releases/latest) before choosing **More info**, then **Run anyway**.
 
 Optional: with [ffmpeg](https://ffmpeg.org/download.html) installed, the frame-step keys move by exactly one frame at any frame rate.
 

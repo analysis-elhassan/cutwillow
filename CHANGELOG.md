@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (not released yet)
+## 0.4.0
 
 - New window: versions as a tree with pictures, changes and notes on one strip under the video, and the story of each version beside it.
 - Compare in the same window with a slider, side by side or by flipping. After a cut, the older version stays in step.
