@@ -4,7 +4,6 @@ __pycache__/
 Review Notes/
 dist/
 build/
-*.spec
 *.mp4
 *.mov
 *.webm
