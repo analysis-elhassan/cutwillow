@@ -2,7 +2,8 @@
 import base64, contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, unittest, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cutwillow import cli, files, history, library, notes, project, server, setup
+from cutwillow import cli, files, history, library, notes, project, server, setup, talk
+from cutwillow.files import AppError
 
 
 class Base(unittest.TestCase):
@@ -464,6 +465,22 @@ class Server(Base):
         self.assertEqual(json.loads(self.ask("/api/open", path=v)[1])["notes"][0]["fixedIn"], 2)
         code, body = self.ask("/api/version/save", {"prompts": ["x"]}, path=w)
         self.assertEqual((code, "Nothing changed" in json.loads(body)["error"]), (400, True))
+
+    def test_talk(self):
+        self.assertEqual(json.loads(self.ask("/api/talk")[1]), {"ready": talk.ready()})
+        with mock.patch.object(talk, "ready", lambda: False):
+            code, said = self.ask("/api/talk", {"sound": ""})
+            self.assertEqual((code, "Windows + H" in str(said)), (400, True))
+        with mock.patch.object(talk, "ready", lambda: True), mock.patch.object(talk.subprocess, "run") as run:
+            self.assertEqual(talk.write_down(bytes(64000)), "")      # silence never reaches the tool
+            run.assert_not_called()
+            loud = b"\x00\x10" * 32000
+            run.return_value = mock.Mock(returncode=0, stdout=" [BLANK_AUDIO]\r\n Déplacez le titre.\n".encode())
+            self.assertEqual(talk.write_down(loud), "Déplacez le titre.")
+            run.return_value = mock.Mock(returncode=1, stdout=b"")
+            for sound in (loud, b"\x00\x10" * talk.RATE * (talk.LONGEST + 1)):
+                with self.assertRaises(AppError):
+                    talk.write_down(sound)
 
     def test_tour_and_its_sample_film(self):
         self.assertEqual(self.ask("/api/tour"), (200, b'{"seen": false}'))

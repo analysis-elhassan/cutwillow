@@ -17,6 +17,7 @@ A willow can grow a whole new tree from one cutting. Your video can grow from an
 - **Start new videos from old ones.** Copy any version into a separate video, or save it as a template with blanks to fill in.
 - **A library of requests** you use again and again, such as "Make a {seconds}-second Short about {topic}".
 - **Works with any assistant that can run commands,** such as Claude Code or Codex.
+- **Talk instead of typing.** Press Talk and say what should change. Cutwillow writes it down on your computer, free and without internet, in about 100 languages (English works best).
 - **Private.** No account, no upload, no tracking. Everything stays on your computer.
 
 <p align="center"><img src="assets/screenshot.jpg" alt="The Cutwillow window: versions as a tree on the left, the video with its changes and notes in the middle, and what was asked on the right" width="860"></p>
@@ -41,12 +42,16 @@ With Python 3.10 or newer, and nothing else to install:
 
     python cutwillow.pyw
 
+For the **Talk** button, also run this once. It fetches the free speech tool (about 65 MB) from its authors and checks it:
+
+    python packaging/get_speech.py
+
 ## How it works
 
 The first time you open Cutwillow, a one-minute tour shows you these steps on a sample film. Press **Help** to see it again.
 
 1. Open a video and press **Save as version**. That's V1.
-2. Pause where something is wrong, press **N**, write a note, and draw on the picture if it helps.
+2. Pause where something is wrong, press **N**, write a note, and draw on the picture if it helps. Or press **T** and say it.
 3. Press **Copy request for your assistant** and paste it there.
 4. Your assistant renders a new file and saves it as V2, naming the notes it fixed. The window tells you when it's there.
 5. **Compare** the two, mark the best one, or bring an earlier one back. Notes that aren't fixed yet follow along.
@@ -55,6 +60,7 @@ The first time you open Cutwillow, a one-minute tour shows you these steps on a 
 |---|---|
 | `Space` | Play or pause |
 | `N`, `D` | Write a note, or start by drawing |
+| `T` | Talk: say your note, and press again when you're done |
 | `,` and `.` | One frame back or forward |
 | `←` and `→` | Five seconds back or forward |
 | `X` | Flip between two versions while comparing |
@@ -106,3 +112,5 @@ Ideas, bug reports and code are welcome. Start with [CONTRIBUTING.md](CONTRIBUTI
 [MIT](LICENSE). Use it, change it and share it.
 
 Cutwillow is an independent project. The idea of version control for AI-edited video was inspired by [v2](https://github.com/agentnativeinc/v2); no code is shared with it.
+
+The Talk button uses whisper.cpp and OpenAI's Whisper model, both MIT. See [THIRD-PARTY.md](THIRD-PARTY.md).

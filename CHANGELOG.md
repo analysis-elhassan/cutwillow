@@ -7,6 +7,7 @@
 - Ask to undo a single change. Mark the best version, or say why one didn't work; later requests mention it.
 - Open notes follow along to the next version until they are fixed.
 - A message with "See it" and "Compare" when an assistant saves a new version.
+- Talk instead of typing: press T, say what should change, and Cutwillow writes it down. It is free and works without internet; your voice stays on your computer.
 - A short tour on a sample film the first time you open Cutwillow. Press Help to see it again.
 - Quick words for notes and larger text.
 - A version can say how it was made (`--made`).

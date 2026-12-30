@@ -21,6 +21,8 @@ jobs:
           $version = python -c "from cutwillow import VERSION; print(VERSION)"
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME but the code says $version." }
           python -m pip install pyinstaller==6.22.3
+          python packaging/get_speech.py
+          if ($LASTEXITCODE) { throw 'The speech tool could not be fetched' }
           python -m PyInstaller --noconfirm packaging/cutwillow.spec
           if ($LASTEXITCODE) { throw 'PyInstaller failed' }
           python packaging/check_app.py dist/Cutwillow

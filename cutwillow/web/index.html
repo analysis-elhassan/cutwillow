@@ -64,8 +64,10 @@
       <span id="time"><b>0:00.0</b> / 0:00.0</span>
       <button id="slow">Speed 1×</button>
       <button id="soundBtn" title="Sound (M)">Sound on</button>
-      <div class="sp"></div>
-      <button class="gold" id="noteBtn">Note here (N)</button>
+      <div id="write">
+        <button class="line" id="talkHere" hidden title="Stop here and say what to change (T)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM4 9.5h1.6a4.4 4.4 0 0 0 8.8 0H16a6 6 0 0 1-5.2 5.9V18H9.2v-2.6A6 6 0 0 1 4 9.5z"/></svg>Talk (T)</button>
+        <button class="gold" id="noteBtn">Note here (N)</button>
+      </div>
     </div>
     <div id="track">
       <div id="labels" aria-hidden="true"><div id="labC">Changed</div><div id="labN">Notes</div></div>
@@ -77,6 +79,7 @@
     <div id="tray">
       <div id="compose" hidden>
         <label for="noteText">Note at <b id="noteAt">0:00.0</b>. Draw on the picture if it helps.</label>
+        <button id="talkBtn" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM4 9.5h1.6a4.4 4.4 0 0 0 8.8 0H16a6 6 0 0 1-5.2 5.9V18H9.2v-2.6A6 6 0 0 1 4 9.5z"/></svg><span id="talkText">Talk</span><i id="talkLevel"></i></button>
         <div id="chips" role="group" aria-label="Quick words"></div>
         <textarea id="noteText" placeholder="What should change here? Type, or press Win+H and talk."></textarea>
         <div class="acts"><button class="gold" id="saveNote">Save note (Ctrl+Enter)</button><button id="cancelNote">Cancel</button></div>

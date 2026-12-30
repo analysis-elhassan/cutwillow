@@ -95,7 +95,9 @@ select { background:var(--panel); border:1px solid var(--line); border-radius:8p
 #ink.idle { pointer-events:none; }
 #tools { position:absolute; bottom:10px; left:50%; transform:translateX(-50%); background:var(--ink); border:1px solid var(--line); border-radius:10px; padding:4px; display:flex; gap:2px; z-index:3; }
 #tools button[aria-pressed=true] { background:var(--mark); color:#2a1f00; font-weight:600; }
-#controls { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+#controls { display:flex; align-items:center; gap:4px 2px; flex-wrap:wrap; }
+#controls button { padding-left:8px; padding-right:8px; white-space:nowrap; }
+#write { display:flex; gap:6px; margin-left:auto; }
 #playBtn { display:flex; align-items:center; gap:6px; }
 #playBtn svg { width:18px; height:18px; fill:currentColor; }
 #time { font-variant-numeric:tabular-nums; font-size:14px; margin:0 8px; color:var(--soft); }
@@ -146,6 +148,13 @@ select { background:var(--panel); border:1px solid var(--line); border-radius:8p
 .cr.off .u { color:var(--mark); }
 .verdict button[aria-pressed=true] { background:var(--mark); border-color:var(--mark); color:#2a1f00; font-weight:600; }
 #why { width:100%; margin-top:6px; background:var(--deep); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+#talkBtn { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:44px; margin-top:6px; border:1px solid var(--leaf); color:var(--leaf); font-weight:600; position:relative; overflow:hidden; }
+#talkBtn[hidden], #talkHere[hidden] { display:none; }
+#talkBtn svg, #talkHere svg { width:18px; height:18px; fill:currentColor; }
+#talkHere { display:flex; align-items:center; gap:6px; }
+#talkBtn.on { background:#7c2632; border-color:#ff8b98; color:#fff; }
+#talkBtn:disabled { opacity:1; border-color:var(--line); color:inherit; }
+#talkLevel { position:absolute; left:0; right:0; bottom:0; height:5px; background:#ffb3bc; transform:scaleX(0); }
 #chips { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
 #chips button { border-color:var(--line); font-size:13px; padding:3px 9px; min-height:30px; }
 .more { margin:0 6px 10px 56px; }

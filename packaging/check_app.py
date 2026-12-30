@@ -1,5 +1,5 @@
 """Try the built app the way a person and an assistant would: python packaging/check_app.py dist/Cutwillow"""
-import json, os, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import base64, json, os, subprocess, sys, tempfile, time, urllib.parse, urllib.request, wave
 
 app = os.path.abspath(sys.argv[1])
 window, commands = os.path.join(app, "Cutwillow.exe"), os.path.join(app, "cutwillow-cli.exe")
@@ -32,6 +32,15 @@ with tempfile.TemporaryDirectory() as d:
             s = json.load(f)
         with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{s['port']}/api/tour?t={s['token']}", data=b"{}"), timeout=30) as r:
             assert os.path.isfile(json.load(r)["video"]), "the sample film for the tour"
+        words = os.path.join(d, "said.wav")      # a Windows voice reads a note, and the app writes it down
+        subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                        "$s.SetOutputToWaveFile($env:SAID, (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono'))); $s.Speak('Move the caption up a little.'); $s.Dispose()"],
+                       env={**os.environ, "SAID": words}, check=True, timeout=60)
+        with wave.open(words) as w:
+            sound = base64.b64encode(w.readframes(w.getnframes())).decode()
+        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{s['port']}/api/talk?t={s['token']}", data=json.dumps({"sound": sound}).encode()), timeout=120) as r:
+            said = json.load(r)["text"]
+        assert "caption" in said.lower(), "the Talk button heard: " + said
         for page, want in (("/", b"Cutwillow"), ("/app.js", b"compare"), ("/icon.svg", b"<svg"), ("/api/open", b'"current": 2')):
             q = urllib.parse.urlencode({"t": s["token"], "path": video})
             with urllib.request.urlopen(f"http://127.0.0.1:{s['port']}{page}?{q}", timeout=10) as r:

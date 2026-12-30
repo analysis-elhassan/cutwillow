@@ -589,7 +589,7 @@ async function startNote() {
   if (!tool) setTool(lastTool);
   $("noteText").focus({ preventScroll: true });
 }
-function cancelNote() { pendingAt = null; $("noteText").value = ""; shapes = []; setTool(null); if (info) renderTray(); }
+function cancelNote() { stopTalk(false); pendingAt = null; $("noteText").value = ""; shapes = []; setTool(null); if (info) renderTray(); }
 
 async function grabFrame() {
   if (!v.videoWidth) return null;
@@ -604,6 +604,7 @@ async function noteAct(what, body) {
 }
 let savingNote = false;
 async function saveNote() {
+  if (talk) await stopTalk();      // still listening or writing it down: that belongs in the note too
   const text = $("noteText").value.trim() || (shapes.length ? "See the drawing." : "");
   if (!canWrite() || pendingAt === null || savingNote) return;
   if (!text) { $("noteText").focus(); return status("Write what should change, then save."); }
@@ -615,6 +616,72 @@ async function saveNote() {
     if (await noteAct("add", { text, seconds: at, duration: v.duration || null, frame: await grabFrame(), drawing: shapes })) { cancelNote(); status("Note saved."); }
   } finally { savingNote = false; }
 }
+/* Talk instead of typing. The helper turns the recording into words on this computer. */
+let talk = null, canTalk = false;      // talk: the recording being made or written down
+const talkLook = (text, on = false, busy = false) => { $("talkText").textContent = text; $("talkBtn").classList.toggle("on", on); $("talkBtn").disabled = busy; $("talkLevel").style.transform = "scaleX(0)"; };
+async function startTalk() {
+  if (!canTalk || talk) return;
+  if (pendingAt === null) await startNote();
+  if (pendingAt === null) return;
+  const mine = talk = { bits: [] };
+  talkLook("Getting the microphone…", false, true);
+  try { mine.mic = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+  catch (e) {
+    if (talk !== mine) return;
+    talk = null; talkLook("Talk"); $("noteText").focus();
+    return status(e.name === "NotFoundError" ? "No microphone was found. Plug one in, or type your note."
+      : e.name === "NotAllowedError" ? "The microphone is blocked. Allow it for this window, and check Microphone under Privacy in Windows Settings." : "The microphone couldn't be used. Another app may be using it.");
+  }
+  if (talk !== mine) return mine.mic.getTracks().forEach(t => t.stop());      // the note was closed meanwhile
+  mine.rec = new MediaRecorder(mine.mic);
+  mine.rec.ondataavailable = e => mine.bits.push(e.data);
+  mine.ended = new Promise(r => { mine.rec.onstop = r; });
+  mine.rec.start();
+  mine.sound = new AudioContext();
+  const ear = mine.sound.createAnalyser(), wave = new Float32Array(ear.fftSize = 1024);
+  mine.sound.createMediaStreamSource(mine.mic).connect(ear);
+  talkLook("Listening. Press when you're done", true);
+  $("talkBtn").focus({ preventScroll: true });
+  mine.look = setInterval(() => { ear.getFloatTimeDomainData(wave); $("talkLevel").style.transform = `scaleX(${Math.min(1, Math.sqrt(wave.reduce((s, x) => s + x * x, 0) / wave.length) * 6)})`; }, 80);
+  mine.most = setTimeout(() => stopTalk(), 120000);
+}
+function stopTalk(keep = true) {
+  const mine = talk;
+  if (!mine) return;
+  if (keep && !mine.rec) return;      // still waiting for the microphone
+  if (!keep) { talk = null; talkLook("Talk"); }
+  if (mine.done) return mine.done;
+  clearInterval(mine.look); clearTimeout(mine.most);
+  if (!mine.rec) return;
+  if (mine.rec.state !== "inactive") mine.rec.stop();
+  mine.mic.getTracks().forEach(t => t.stop());
+  mine.sound.close();
+  if (keep) return mine.done = writeDown(mine);
+}
+async function writeDown(mine) {
+  talkLook("Writing it down…", false, true);
+  try {
+    await mine.ended;
+    const heard = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await new Blob(mine.bits).arrayBuffer()), sound = heard.getChannelData(0);
+    const pcm = new Uint8Array(Int16Array.from(sound, x => Math.max(-1, Math.min(1, x)) * 32767).buffer);
+    let text = "";
+    for (let i = 0; i < pcm.length; i += 32768) text += String.fromCharCode(...pcm.subarray(i, i + 32768));
+    const { text: said } = await call("api/talk", {}, { sound: btoa(text) });
+    if (talk !== mine) return;      // cancelled
+    const t = $("noteText");
+    if (said) t.value = [t.value.trim(), said].filter(Boolean).join(" ");
+    else status("I didn't hear any words. Press Talk and try again.");
+  } catch (e) { if (talk === mine) status(e instanceof TypeError || e.name === "EncodingError" ? "Your words couldn't be written down. Try again, or type them." : e.message); }
+  finally { if (talk === mine) { talk = null; talkLook("Talk again"); $("noteText").focus(); } }
+}
+$("talkBtn").onclick = () => talk ? stopTalk() : startTalk();
+$("talkHere").onclick = () => startTalk();
+call("api/talk").then(r => {
+  canTalk = r.ready && !!navigator.mediaDevices && "MediaRecorder" in window;
+  $("talkBtn").hidden = $("talkHere").hidden = !canTalk;
+  if (canTalk) $("noteText").placeholder = "What should change here? Talk or type.";
+}).catch(() => {});
+
 /* Quick words: they add to the note and never replace it. */
 $("chips").append(...["A little", "Much", "slower", "faster", "bigger", "smaller", "earlier", "later", "Remove this"].map(w => el("button", { textContent: w, onclick: () => {
   const t = $("noteText"), was = t.value.trim();
@@ -849,15 +916,20 @@ const STEPS = [
     before: () => go(4.4) },
   { at: ["#noteBtn"], title: "Something wrong? Press here", text: () => [para("The video stops, so your assistant knows the exact moment you mean.")] },
   { at: ["#compose", "#screen"], title: "Say what to change", text: () => [para("Write it in your own words. You can also draw on the picture to show where. We did one for you.")],
-    before: async () => { await startNote(); $("noteText").value = DEMO; shapes = [{ tool: "box", points: [[0.225, 0.75], [0.775, 0.91]] }]; showInk(); }, undo: () => cancelNote() },
+    before: () => showDemo(), undo: () => cancelNote() },
+  { at: ["#talkBtn"], title: "Rather talk than type?", text: () => canTalk
+      ? [para("Press Talk, say what should change, and press it again. Cutwillow writes it down for you."), para("It's free, and your voice stays on this computer.")]
+      : [para("Click in the box, press Windows + H, and say what should change.")],
+    before: () => { if (pendingAt === null) return showDemo(); }, undo: () => stopTalk(false) },
   { at: ["#request"], title: "Give it to your assistant", text: () => [para("Press this button, then paste into your assistant, such as Claude Code. It makes the new version for you.")],
     before: async () => { if (pendingAt === null) return; if (openNotes().some(n => n.text === DEMO)) cancelNote(); else { await saveNote(); status(""); } } },
   { at: ["#rail"], title: "Your new version appears here", text: () => [para("The newest is on top. Older ones stay, so you can always go back.")] },
   { at: ["#screen", "#mode"], title: "Compare old and new", text: () => [para("Press Compare, then drag the line to see what changed.")],
     before: async () => { how = "wipe"; setCompare(true); go(1.5); slideDemo(); }, after: () => { if (cmp) return watch(me(), 4.4); } },
   { title: "You're ready", next: "Open my video", skip: "Stay with the sample", last: true,
-    text: () => [el("ol", {}, el("li", { textContent: "Open your video and save it as a version." }), el("li", { textContent: "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Press Help to see this again.")] },
+    text: () => [el("ol", {}, el("li", { textContent: "Open your video and save it as a version." }), el("li", { textContent: canTalk ? "Press T where something is wrong, and say it. Or N to type." : "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Press Help to see this again.")] },
 ];
+async function showDemo() { await startNote(); $("noteText").value = DEMO; shapes = [{ tool: "box", points: [[0.225, 0.75], [0.775, 0.91]] }]; showInk(); }
 let tourAt = -1, tourBack = null, tourBusy = false;
 const touring = () => tourAt >= 0;
 async function slideDemo() {      // the line moves by itself for a moment, to show what it does
@@ -969,9 +1041,10 @@ document.addEventListener("keydown", e => {
   }
   if (k === "o" && e.ctrlKey) { e.preventDefault(); return pick(); }
   if (!info || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (k === "escape" && talk) { stopTalk(false); return $("noteText").focus(); }      // only the recording goes, not the note
   if (k === "escape" && pendingAt !== null) return cancelNote();
   if (e.target.type === "range" && k.startsWith("arrow")) return;      // the slider moves
-  const does = { n: startNote, d: () => draw(lastTool), f: togglePanels, x: flip, m: nextSound, " ": toggle, arrowleft: () => jump(-5), arrowright: () => jump(5),
+  const does = { n: startNote, t: () => talk ? stopTalk() : startTalk(), d: () => draw(lastTool), f: togglePanels, x: flip, m: nextSound, " ": toggle, arrowleft: () => jump(-5), arrowright: () => jump(5),
     ",": () => step(-1), ".": () => step(1) }[k];
   if (does && !(k === " " && e.target.tagName === "BUTTON")) { e.preventDefault(); does(); }
 });

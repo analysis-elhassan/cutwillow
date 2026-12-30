@@ -1,7 +1,7 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, history, library, notes, project, sample, setup
+from . import APP_NAME, VERSION, history, library, notes, project, sample, setup, talk
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -221,6 +221,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, WHO)
         if path == "/api/tour":
             return self.reply(200, {"seen": sample.seen()})
+        if path == "/api/talk":
+            return self.reply(200, {"ready": talk.ready()})
         if path == "/api/recent":
             return self.reply(200, recent())
         if path == "/api/pick":
@@ -291,6 +293,8 @@ class Handler(BaseHTTPRequestHandler):
                 sample.done()
                 return self.reply(200, {"ok": True})
             return self.reply(200, {"video": sample.ready()})
+        if path == "/api/talk":
+            return self.reply(200, {"text": talk.write_down(base64.b64decode(b["sound"]))})
         if path == "/api/setup":
             return self.reply(200, {"changed": setup.set_up(b["folder"], command(), remove=bool(b.get("remove")))})
         p = self.video(q)

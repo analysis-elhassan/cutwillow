@@ -16,3 +16,6 @@ session.json
 .cutloom/
 .venv/
 *.log
+
+# The speech tool behind the Talk button; get it with python packaging/get_speech.py
+cutwillow/speech/
