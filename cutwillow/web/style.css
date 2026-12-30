@@ -64,9 +64,13 @@ kbd { background:var(--deep); border:1px solid var(--line); border-radius:4px; p
 .error { color:var(--red); }
 dialog { background:var(--ink); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:20px; }
 dialog::backdrop { background:rgba(3,12,10,.78); }
-#saveDialog { width:min(560px,94vw); }
-#saveDialog label { display:block; margin:12px 0; font-size:14px; }
-#saveDialog input[type=text], #saveDialog select { width:100%; margin-top:6px; }
+.small { font-size:13px; color:var(--muted); line-height:1.5; margin:4px 0 8px; overflow-wrap:anywhere; }
+#saveDialog, #forkDialog { width:min(560px,94vw); }
+#libraryDialog { width:min(680px,94vw); }
+dialog form label, #libraryDialog label { display:block; margin:12px 0; font-size:14px; }
+dialog input[type=text], #saveDialog select { width:100%; margin-top:6px; }
+#libraryAdd { max-height:none; }
+#libraryList { max-height:40vh; overflow:auto; }
 fieldset { border:1px solid var(--line); border-radius:8px; max-height:150px; overflow:auto; font-size:14px; }
 #fixList label { margin:4px 0; }
 #compare { width:96vw; max-width:none; }

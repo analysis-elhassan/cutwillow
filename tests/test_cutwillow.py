@@ -165,7 +165,7 @@ class History(Base):
                 history.versions(self.dir, bad)
 
 
-class Project(Base):
+class ProjectBase(Base):
     """A small project: a script, footage in a subfolder, and the finished video."""
     def setUp(self):
         super().setUp()
@@ -188,6 +188,8 @@ class Project(Base):
         self.put("footage/new.wav", b"more sound")
         return history.save(self.video("Cut 2.mp4", b"render two"), ["longer title"], video=self.key)[1]
 
+
+class Project(ProjectBase):
     def test_project_is_remembered_and_changes_are_listed(self):
         self.assertEqual((self.v1["project"]["files"], self.v1["project"]["diff"]), (3, {}))
         d = self.second()["project"]["diff"]
@@ -294,7 +296,7 @@ class Project(Base):
                 project.safe_target(self.dir, bad)
 
 
-class Library(Project):
+class Library(ProjectBase):
     def test_blanks(self):
         library.add("Short", "Make a {seconds}-second Short about { topic }, {seconds} exactly")
         self.assertEqual(library.blanks(library.find("short")["text"]), ["seconds", "topic"])
@@ -365,6 +367,15 @@ class Server(Base):
         self.assertEqual(self.ask("/api/recent", headers={"Host": "evil.example"})[0], 403)
         self.assertEqual(self.ask("/api/recent")[0], 200)
         self.assertIn(b"<title>Cutwillow", self.ask("/")[1])
+
+    def test_an_older_running_copy_is_not_reused(self):
+        p = os.path.join(files.data_dir(), "session.json")
+        files.write_json(p, {"port": self.app.port, "token": self.app.token})
+        self.assertTrue(server.running(p))
+        with mock.patch.object(server, "VERSION", "99"):
+            here = {"app": "Cutwillow", "version": "0.3.0"}
+            with mock.patch("json.load", side_effect=[files.read_json(p), here]):
+                self.assertIsNone(server.running(p))
 
     def test_ranges(self):
         v = self.video(data=b"0123456789")

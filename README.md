@@ -11,7 +11,9 @@ A willow can grow a whole new tree from one cutting. Your video can grow from an
 - **Notes on exact frames.** Pause, press `N`, write what's wrong. Draw an arrow, box or pen mark to show exactly where. A still is saved with each note.
 - **Every version kept.** Each one has its prompt, what changed, and which notes it fixed.
 - **Compare two versions** side by side, playing together.
-- **Go back any time.** An old version returns as a new file. Nothing is overwritten.
+- **Go back any time.** An old video returns as a new file. If you keep the project files too, they go back to how they were, and today's copies are kept first.
+- **Start new videos from old ones.** Copy any version into a separate video, or save it as a template with blanks to fill in.
+- **A library of requests** you use again and again, such as "Make a {seconds}-second Short about {topic}".
 - **Works with any assistant that can run commands,** such as Claude Code or Codex.
 - **Private.** No account, no upload, no tracking. Everything stays on your computer.
 
@@ -54,8 +56,12 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 | `guide` | Explains the workflow to an assistant |
 | `notes "video.mp4"` | Lists open notes, their stills and what was drawn on them |
 | `save "new.mp4" --video <key> --prompt "..."` | Keeps a video as the next version |
+| `save ... --project "folder"` | Keeps the project files too (remembered next time) |
 | `log "folder"` | Lists versions, newest first |
 | `restore "folder" <key> 1` | Brings version 1 back as a new file |
+| `fork "folder" <key> 1 --title "..."` | Starts a separate video from version 1 |
+| `library` | Lists saved requests and templates; also `add`, `use` and `remove` |
+| `setup "folder"` | Teaches the assistants in a project to save versions |
 | `verify "folder"` | Checks that every saved copy is intact |
 
 ## Where your things are
@@ -64,7 +70,16 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 - **Versions** are in a `.cutwillow` folder next to the video. Each different version is a full copy, so ten versions of a 1 GB video use about 10 GB. If a cloud drive syncs that folder, it syncs the copies too.
 - **Uninstalling** removes the app and leaves your notes and versions alone.
 
-A version holds the finished video. It doesn't include project files or footage yet; that's on the [roadmap](ROADMAP.md).
+- **Your library** of requests and templates is in `%LOCALAPPDATA%\Cutwillow`. A template points to a saved version, so it needs that video's folder to stay where it is.
+
+### Project files
+
+Tick **Keep the project files too** when you save a version, or have your assistant add `--project "folder"`. Then the code, footage and sound behind the video are kept as well. Files that didn't change are stored once.
+
+- **Passwords and keys are left out.** Files such as `.env`, and text files that seem to contain a key, are skipped and listed. This check catches common cases, not all of them.
+- **Leave out more** with a `.cutwillowignore` file in the project folder: one name or folder per line, such as `renders/` or `*.wav`.
+- **When you bring a version back,** files that changed are replaced and newer files stay where they are. If a replaced file was in no version yet, you can get it back.
+- `node_modules`, `venv`, `.git` and similar folders are skipped, so install those again after copying a project.
 
 ## Help it grow
 

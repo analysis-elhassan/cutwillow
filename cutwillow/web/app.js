@@ -15,7 +15,8 @@ function fmt(s) {
   return Math.floor(t / 600) + ":" + String(Math.floor(t % 600 / 10)).padStart(2, "0") + "." + t % 10;
 }
 const status = msg => { $("status").textContent = msg; $("status").title = msg; };
-const size = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
+const size = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.ceil(n / 1e3) + " KB";
+const files = n => n === 1 ? "1 file" : n.toLocaleString() + " files";
 const when = s => new Date(s * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 function el(tag, props = {}, ...kids) {
   const e = Object.assign(document.createElement(tag), props);
@@ -149,11 +150,20 @@ function renderVersions() {
       el("div", { className: "txt", textContent: x.summary }));
     for (const p of x.prompts) c.append(el("div", { className: "label", textContent: "Asked" }), el("div", { className: "txt", textContent: p }));
     if (x.changes.length) c.append(el("div", { className: "label", textContent: "What changed" }), ...x.changes.map(t => el("div", { className: "txt", textContent: t })));
+    if (x.project) {
+      const d = Object.entries(x.project.diff).map(([k, y]) => `${y.count} ${k}`).join(", "), names = Object.entries(x.project.diff).flatMap(([k, y]) => y.paths.map(p => `${k}: ${p}`));
+      c.append(el("div", { className: "label", textContent: "Project files" }), el("div", { className: "txt", textContent: files(x.project.files) + (d ? ` (${d})` : ""), title: names.join("\n") }));
+      if (x.project.leftOut.length) c.append(el("div", { className: "txt small", textContent: "Left out: " + x.project.leftOut.map(y => `${y.path} (${y.why})`).slice(0, 3).join(", ") + (x.project.leftOut.length > 3 ? ` and ${x.project.leftOut.length - 3} more` : "") }));
+    }
+    if (x.kind === "fork") c.append(el("div", { className: "txt small", textContent: `Started from ${x.from.title} V${x.from.number}. The original isn't affected by changes here.` }));
     if (x.resolved.length) c.append(el("div", { className: "label", textContent: "Notes fixed" }), ...x.resolved.map(n => el("div", { className: "txt", textContent: fmt(n.seconds) + " " + n.text })));
     c.append(el("div", { className: "acts" },
       el("button", { textContent: "Watch", onclick: () => play(h.current === x.number ? null : x) }),
       x.prompts.length ? el("button", { textContent: "Copy prompt", onclick: () => copy(x.prompts.join("\n"), "Prompt copied.") }) : null,
-      el("button", { textContent: "Bring back", onclick: () => bringBack(x) })));
+      el("button", { textContent: "Bring back", onclick: () => bringBack(x) }),
+      el("button", { textContent: "New video from this", onclick: () => askFork(x) }),
+      el("button", { textContent: "Save as template", onclick: () => openLibrary(x) }),
+      x.replaced ? el("button", { textContent: "Get the replaced files", title: "Project files that weren't in any version when this one was brought back", onclick: () => rescue(x) }) : null));
     cards.push(c);
   }
   box.replaceChildren(...(cards.length ? cards : [el("div", { className: "hint", textContent: "Nothing matches that search." })]));
@@ -312,7 +322,38 @@ $("saveVersionBtn").onclick = () => {
   $("into").replaceChildren(...info.histories.map(x => el("option", { value: x.key, textContent: `the next version of ${x.title} (after V${x.latest})` })), el("option", { value: "", textContent: "a separate video" }));
   $("savePrompt").value = $("saveSummary").value = $("saveError").textContent = "";
   showFixes();
+  $("keepProject").checked = !!h?.project;
   $("saveDialog").showModal();
+  showProject(h?.project || info.folder);
+};
+/* The folder the video is made from. What would be kept is shown before saving. */
+let projectDir = null, scanning = 0;
+async function showProject(dir) {
+  projectDir = dir;
+  $("projectRow").hidden = !$("keepProject").checked;
+  if ($("projectRow").hidden) return;
+  const mine = ++scanning;
+  $("projectInfo").textContent = `Looking in ${dir}…`; $("saveError").textContent = ""; $("setupBtn").hidden = true;
+  try {
+    const d = await call("api/project", { dir });
+    if (mine !== scanning) return;
+    $("projectInfo").textContent = `${files(d.files)}, ${size(d.bytes)}, from ${d.folder}. Files that are already stored take no extra space.`
+      + (d.leftOut.length ? ` Left out for safety: ${d.leftOut.map(x => x.path).slice(0, 5).join(", ")}${d.leftOut.length > 5 ? "…" : ""}` : "");
+    $("setupBtn").hidden = d.assistant;
+  } catch (e) { if (mine === scanning) { projectDir = null; $("projectInfo").textContent = e.message; } }
+}
+$("keepProject").onchange = () => showProject(projectDir || info.history?.project || info.folder);
+$("projectPick").onclick = async () => {
+  const r = await call("api/pick", { folder: 1, dir: projectDir || info.folder });
+  if (r.path) showProject(r.path);
+};
+$("setupBtn").onclick = async () => {
+  try {
+    const r = await call("api/setup", {}, { folder: projectDir });
+    $("setupBtn").hidden = true;
+    status("Your assistant will now save versions here. Updated " + r.changed.map(p => p.split(/[\\/]/).pop()).join(" and ") + ".");
+    showProject(projectDir);
+  } catch (e) { $("saveError").textContent = e.message; }
 };
 function showFixes() {
   const open = info.history ? info.notes.filter(n => !n.done) : [];
@@ -320,11 +361,12 @@ function showFixes() {
   $("fixList").replaceChildren(...open.map(n => el("label", {}, el("input", { type: "checkbox", value: n.id }), ` ${fmt(n.seconds)} ${n.text}`)));
 }
 $("saveGo").onclick = async () => {
-  const into = info.history ? null : $("into").value;
+  const into = info.history ? null : $("into").value, keep = $("keepProject").checked;
+  if (keep && !projectDir) return void ($("saveError").textContent = "Choose the project folder, or untick the project files.");
   $("saveGo").disabled = true; $("saveError").textContent = ""; status("Saving this version…");
   try {
     info = await act("api/version/save", {
-      prompts: [$("savePrompt").value], summary: $("saveSummary").value, video: into || null, new: !info.history && !into,
+      prompts: [$("savePrompt").value], summary: $("saveSummary").value, video: into || null, new: !info.history && !into, project: keep ? projectDir : false,
       resolves: [...$("fixList").querySelectorAll(":checked")].map(x => x.value) });
     $("saveDialog").close(); render(); $("tabVersions").click(); status(`Saved V${info.history.current}.`);
   } catch (e) { $("saveError").textContent = e.message; status("Not saved."); }
@@ -332,11 +374,78 @@ $("saveGo").onclick = async () => {
 };
 
 async function bringBack(x) {
-  if (!confirm(`Bring back V${x.number}? It is added as a new file and a new version. Nothing is overwritten.`)) return;
+  if (!confirm(x.project
+    ? `Bring back V${x.number}?\n\nThe video is added as a new file and a new version. Project files that have changed go back to how they were in V${x.number}, and today's copies are kept in the history first.\n\nClose any program that has the project open.`
+    : `Bring back V${x.number}? It is added as a new file and a new version. Nothing is overwritten.`)) return;
   status("Bringing back V" + x.number + "…");
-  try { const r = await act("api/version/restore", { key: info.history.key, number: x.number }); await openPath(r.path); status("V" + x.number + " is back as " + r.name); }
+  try { const r = await act("api/version/restore", { key: info.history.key, number: x.number }); await openPath(r.path); status("V" + x.number + " is back as " + r.name + (r.history.versions.at(-1).replaced ? ". Unsaved project files were kept: press “Get the replaced files” under Versions." : "")); }
   catch (e) { status(e.message); }
 }
+
+let forking = null;
+function askFork(x) {
+  forking = x;
+  $("forkWhat").textContent = `Makes a new folder with a copy of V${x.number}${x.project ? ` and its ${files(x.project.files)}` : ""}. The original stays as it is.`
+    + (x.project ? "" : " Only the video was kept with this version, not its project files.");
+  $("forkTitle").value = info.history.title + " remix"; $("forkError").textContent = "";
+  $("forkDialog").showModal(); $("forkTitle").select();
+}
+$("forkGo").onclick = async () => {
+  $("forkGo").disabled = true; $("forkError").textContent = ""; status("Starting the new video…");
+  try {
+    const r = await act("api/version/fork", { key: info.history.key, number: forking.number, title: $("forkTitle").value });
+    $("forkDialog").close(); await openPath(r.path); $("tabVersions").click(); status(`Your new video is in ${r.folder}`);
+  } catch (e) { $("forkError").textContent = e.message; status("Not started."); }
+  $("forkGo").disabled = false;
+};
+async function rescue(x) {
+  try { const r = await act("api/version/rescue", { key: info.history.key, number: x.number }); status(`The replaced files are in ${r.folder}`); }
+  catch (e) { status(e.message); }
+}
+
+/* ---------- library: requests and templates ---------- */
+let templateOf = null;
+async function openLibrary(x = null) {
+  templateOf = x;
+  $("libraryAddTitle").textContent = x ? `New template from ${info.history.title} V${x.number}` : "Add a request";
+  $("libName").value = ""; $("libText").value = ""; $("libError").textContent = "";
+  $("libText").placeholder = x ? "Change the title to {title} and the first shot to {clip}" : "Make a {seconds}-second Short about {topic}";
+  if (!$("libraryDialog").open) $("libraryDialog").showModal();
+  await renderLibrary();
+  if (x) $("libName").focus();
+}
+async function libraryAct(run) {
+  $("libError").textContent = "";
+  try { await run(); } catch (e) { $("libError").textContent = e.message; }
+}
+const renderLibrary = () => libraryAct(async () => {
+  const list = await call("api/library");
+  $("libraryList").replaceChildren(...list.map(x => {
+    const inputs = x.blanks.map(b => [b, el("input", { type: "text", ariaLabel: b, placeholder: b })]);
+    const name = x.from ? el("input", { type: "text", ariaLabel: "Name of the new video", placeholder: "Name of the new video (optional)" }) : null;
+    const go = el("button", { className: "gold", textContent: x.from ? "Start new video" : "Copy request", onclick: () => libraryAct(async () => {
+      go.disabled = true;
+      try {
+        const r = await call("api/library/use", {}, { id: x.id, values: Object.fromEntries(inputs.map(([b, i]) => [b, i.value])), title: name?.value });
+        $("libraryDialog").close();
+        if (r.video) await openPath(r.video);
+        await copy(r.request, (r.video ? "New video started. " : "") + "The request is copied. Paste it into your assistant (Ctrl+V).");
+      } finally { go.disabled = false; }
+    }) });
+    return el("div", { className: "card" },
+      el("span", { className: "t", textContent: x.name }),
+      el("span", { className: "when", textContent: x.from ? `  template from ${x.from.title} V${x.from.number}` : "" }),
+      el("div", { className: "txt", textContent: x.text }), ...inputs.map(([, i]) => i), name,
+      el("div", { className: "acts" }, go, el("button", { textContent: "Remove", onclick: () => { if (confirm(`Remove "${x.name}" from the library? Your videos aren't touched.`)) libraryAct(async () => { await call("api/library/remove", {}, { id: x.id }); await renderLibrary(); }); } })));
+  }));
+  if (!list.length) $("libraryList").replaceChildren(el("p", { className: "hint", textContent: "Nothing here yet." }));
+});
+$("libraryBtn").onclick = () => openLibrary();
+$("libClose").onclick = () => $("libraryDialog").close();
+$("libAdd").onclick = () => libraryAct(async () => {
+  await call("api/library/add", {}, { name: $("libName").value, text: $("libText").value, from: templateOf ? [info.folder, info.history.key, templateOf.number] : null });
+  await openLibrary();
+});
 
 /* ---------- compare ---------- */
 const pick2 = s => info.history.versions.find(x => x.number === +s.value);

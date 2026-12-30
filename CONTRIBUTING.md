@@ -16,6 +16,9 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 | File | Job |
 |---|---|
 | `cutwillow/history.py` | Versions: save, restore, verify |
+| `cutwillow/project.py` | Which project files to keep, and which to leave out |
+| `cutwillow/library.py` | Saved requests and templates |
+| `cutwillow/setup.py` | The section added to an assistant's instructions |
 | `cutwillow/notes.py` | Review notes and stills |
 | `cutwillow/server.py` | The local helper behind the window |
 | `cutwillow/cli.py` | Commands, and the guide for assistants |
@@ -24,7 +27,7 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 
 ## Promises to keep
 
-- Never delete or overwrite a person's video, notes or versions.
+- Never delete or overwrite a person's video, notes or versions. Bringing back a version may replace project files, but only after keeping a copy.
 - Never send anything off the computer without asking.
 - Older notes and versions must keep opening.
 - Say problems in plain words and tell the person what to do next.

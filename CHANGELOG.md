@@ -1,8 +1,13 @@
 # Changelog
 
-## Not released yet
+## 0.4.0 (not released yet)
 
 - Draw arrows, boxes and pen marks on a frame. They are saved on the note's still, and described in words for the assistant.
+- Keep the project files with each version. Passwords and keys are left out.
+- Bring back a version together with its project files. Unsaved work that gets replaced is kept.
+- Start a separate video from any version.
+- A library of requests and templates with blanks to fill in.
+- Set up a project so its assistant saves versions by itself.
 
 ## 0.3.0
 

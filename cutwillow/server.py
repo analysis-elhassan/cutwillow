@@ -298,7 +298,7 @@ def running(session):
         s = read_json(session)
         url = f"http://127.0.0.1:{int(s['port'])}/"
         with urllib.request.urlopen(f"{url}api/ping?t={s['token']}", timeout=1.5) as r:
-            if json.load(r).get("app") == APP_NAME:
+            if json.load(r) == {"app": APP_NAME, "version": VERSION}:      # after an update, don't reuse the old one
                 return url + "?t=" + s["token"]
     except (OSError, ValueError, KeyError, TypeError):
         return None

@@ -15,6 +15,7 @@
   <button id="saveVersionBtn" hidden>Save as version</button>
   <button id="compareBtn" hidden>Compare versions</button>
   <button id="askBtn" hidden title="Copies a message to paste into Claude or another assistant">Ask for a new version</button>
+  <button id="libraryBtn">Library</button>
   <span id="status" role="status">Private: everything stays on this computer.</span>
 </header>
 <main>
@@ -72,10 +73,39 @@
     <label id="intoRow">This video is <select id="into"></select></label>
     <label>What was asked for? <textarea id="savePrompt" placeholder="Make the intro shorter"></textarea></label>
     <label>Short summary (optional) <input id="saveSummary" type="text"></label>
+    <label><input type="checkbox" id="keepProject"> Keep the project files too, so this version can be edited again</label>
+    <div id="projectRow" hidden>
+      <p id="projectInfo" class="small"></p>
+      <button type="button" id="projectPick">Choose another folder</button>
+      <button type="button" id="setupBtn" title="Adds a short section to AGENTS.md and CLAUDE.md in the project folder. The rest of those files stays as it is.">Teach my assistant to save versions</button>
+    </div>
     <fieldset id="fixes"><legend>Notes this version fixes</legend><div id="fixList"></div></fieldset>
     <p class="error" id="saveError" role="alert"></p>
     <div class="controls"><button class="gold" id="saveGo" type="button">Save version</button><button value="cancel">Cancel</button></div>
   </form>
+</dialog>
+
+<dialog id="forkDialog">
+  <form method="dialog">
+    <h2>Start a separate video</h2>
+    <p id="forkWhat"></p>
+    <label>Name of the new video <input id="forkTitle" type="text"></label>
+    <p class="error" id="forkError" role="alert"></p>
+    <div class="controls"><button class="gold" id="forkGo" type="button">Start it</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="libraryDialog">
+  <h2>Library</h2>
+  <p class="small">Requests you use again. Put a word in {curly brackets} where something changes each time. A template also starts a new video from a saved version.</p>
+  <div id="libraryList"></div>
+  <fieldset id="libraryAdd"><legend id="libraryAddTitle">Add a request</legend>
+    <label>Name <input id="libName" type="text" placeholder="Short from a section"></label>
+    <label>Request <textarea id="libText" placeholder="Make a {seconds}-second Short about {topic}"></textarea></label>
+    <button class="gold" id="libAdd" type="button">Add to library</button>
+  </fieldset>
+  <p class="error" id="libError" role="alert"></p>
+  <div class="controls"><button id="libClose" type="button">Close</button></div>
 </dialog>
 
 <dialog id="compare">
