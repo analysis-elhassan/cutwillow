@@ -25,7 +25,7 @@ A willow can grow a whole new tree from one cutting. Your video can grow from an
 
 Cutwillow doesn't cut video itself. Your assistant makes the edit; Cutwillow carries your feedback and remembers the results.
 
-> **Early release.** It has been tested with short clips on Windows 11. Keep your own copy of anything you can't lose.
+> **Early release.** It has been tested on Windows 11 with short clips and a real seven-minute video, and on Linux with a made-up one-hour video. 4K hasn't been tested. Keep your own copy of anything you can't lose.
 
 ## Install (Windows 10 and 11)
 
