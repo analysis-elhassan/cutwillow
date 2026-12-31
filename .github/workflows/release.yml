@@ -23,6 +23,8 @@ jobs:
           python -m pip install pyinstaller==6.22.3
           python packaging/get_speech.py
           if ($LASTEXITCODE) { throw 'The speech tool could not be fetched' }
+          python packaging/get_ffmpeg.py --source
+          if ($LASTEXITCODE) { throw 'FFmpeg could not be fetched' }
           python -m PyInstaller --noconfirm packaging/cutwillow.spec
           if ($LASTEXITCODE) { throw 'PyInstaller failed' }
           python packaging/check_app.py dist/Cutwillow
@@ -35,4 +37,4 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME dist/Cutwillow-Setup.exe dist/SHA256SUMS.txt --draft --title "Cutwillow $env:GITHUB_REF_NAME" --notes-file CHANGELOG.md
+        run: gh release create $env:GITHUB_REF_NAME dist/Cutwillow-Setup.exe dist/SHA256SUMS.txt dist/ffmpeg-source.tar.gz --draft --title "Cutwillow $env:GITHUB_REF_NAME" --notes-file CHANGELOG.md

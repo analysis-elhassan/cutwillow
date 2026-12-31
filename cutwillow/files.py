@@ -97,13 +97,22 @@ def lock(path, wait=30):
         f.close()
 
 
+TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg")      # python packaging/get_ffmpeg.py fills this folder
+
+
+def tool(name):
+    """ffmpeg or ffprobe: the one that comes with the app, or the one on this computer. None when there is neither."""
+    own = os.path.join(TOOLS, name + ".exe")
+    return own if sys.platform == "win32" and os.path.isfile(own) else shutil.which(name)
+
+
 def probe(path):
     """Length and frame rate from ffprobe, or an empty dict when it isn't installed or can't read the file."""
-    exe = shutil.which("ffprobe")
+    exe = tool("ffprobe")
     if not exe:
         return {}
     try:
-        out = subprocess.run([exe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+        out = subprocess.run([exe, "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0", "-show_entries",
                               "stream=avg_frame_rate,width,height:format=duration", "-of", "json", path],
                              capture_output=True, timeout=20, stdin=subprocess.DEVNULL, **NO_WINDOW).stdout
         d = json.loads(out)

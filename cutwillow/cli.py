@@ -1,6 +1,6 @@
 """Commands, mainly for an AI assistant that edits the video. With no command, the window opens."""
 import argparse, os, sys, time
-from . import APP_NAME, VERSION, history, library, notes, setup
+from . import APP_NAME, VERSION, check, history, library, notes, setup
 from .files import AppError, clock, is_video
 
 GUIDE = """How to work on a video with {app}
@@ -23,7 +23,10 @@ In PowerShell, put & and a space in front of each command below.
    Add --made "<assistant, model, settings>" if you know them; don't guess.
    Add --project "<folder>" to keep the files it is made from (code, footage, sound). It is remembered after the first
    time, and every version can then be edited again. Keys and passwords are left out: tell the person what was.
-4. Tell the person which notes you did not fix, and why.
+4. Compare your list with the video:  {cmd} check "<video's folder>" <key>
+   It says where no change was found, and what changed without being listed. Look at those places. If the edit is
+   missing, make it and save again. It can miss very small changes, so tell the person what it found; don't argue it away.
+5. Tell the person which notes you did not fix, and why.
 
 Don't suggest or add music on your own. Leave the sound as it is unless the person asks for a change.
 
@@ -100,6 +103,10 @@ def parser():
     a = s.add_parser("setup", help="teach the assistants in a project folder to save versions")
     a.add_argument("folder", nargs="?", default=".")
     a.add_argument("--remove", action="store_true")
+    a = s.add_parser("check", help="compare a version with the one before it: did the listed changes happen?")
+    a.add_argument("folder")
+    a.add_argument("video")
+    a.add_argument("number", nargs="?", type=lambda x: int(x.lstrip("vV")), help="the newest one if left out")
     a = s.add_parser("verify", help="check that every saved copy is intact")
     a.add_argument("folder", nargs="?", default=".")
     s.add_parser("guide", help="instructions for an AI assistant")
@@ -174,6 +181,12 @@ def run(args):
     elif args.cmd == "fork":
         path, key, v = history.fork(os.path.abspath(args.folder), args.video, args.number, args.to, args.title, None)
         print(f"New video {key}, {v['summary'].lower()}: {path}")
+    elif args.cmd == "check":
+        folder = os.path.abspath(args.folder)
+        n = args.number or max((v["number"] for v in history.versions(folder, args.video)), default=1)
+        r = check.check(folder, args.video, n)
+        print(f"V{n} compared with V{r['against']}, picture and sound:")
+        print("\n".join(check.words(r, history.edits(history.version(folder, args.video, n)))) or "No differences found.")
     elif args.cmd == "rescue":
         print(f"The replaced files are in {history.rescue(os.path.abspath(args.folder), args.video, args.number)}")
     elif args.cmd == "setup":

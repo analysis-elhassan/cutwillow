@@ -31,7 +31,11 @@ with tempfile.TemporaryDirectory() as d:
         with open(session) as f:
             s = json.load(f)
         with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{s['port']}/api/tour?t={s['token']}", data=b"{}"), timeout=30) as r:
-            assert os.path.isfile(json.load(r)["video"]), "the sample film for the tour"
+            film = json.load(r)["video"]
+        assert os.path.isfile(film), "the sample film for the tour"
+        assert os.path.isfile(os.path.join(app, "_internal", "cutwillow", "ffmpeg", "ffmpeg.exe")), "FFmpeg is in the app"
+        found = cli("check", os.path.dirname(film), "river-film", "2")
+        assert "change found" in found and "length agrees" in found, "comparing versions said: " + found
         words = os.path.join(d, "said.wav")      # a Windows voice reads a note, and the app writes it down
         subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
                         "$s.SetOutputToWaveFile($env:SAID, (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono'))); $s.Speak('Move the caption up a little.'); $s.Dispose()"],

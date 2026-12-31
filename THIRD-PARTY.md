@@ -1,6 +1,16 @@
 # Free software inside Cutwillow
 
-The Talk button uses these. Both run on your computer.
+Everything here runs on your computer.
+
+## FFmpeg
+
+Cutwillow uses FFmpeg (https://ffmpeg.org) to compare versions and to read the length and frame rate of videos. FFmpeg belongs to its authors, not to Cutwillow, and is licensed under the GNU Lesser General Public License, version 3. The license is in `cutwillow/ffmpeg/LICENSE.txt` inside the app.
+
+- It is an unchanged build, without GPL or nonfree parts, run as a separate program. You may replace the files in that folder with your own build.
+- Source code: https://github.com/FFmpeg/FFmpeg/tree/7adfbe40dc, also attached to each Cutwillow release as `ffmpeg-source.tar.gz`.
+- Build, with its options and the libraries it includes: https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-10-31-12-59
+
+The Talk button uses the next two.
 
 ## whisper.cpp
 

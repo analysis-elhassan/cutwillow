@@ -16,6 +16,7 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 | File | Job |
 |---|---|
 | `cutwillow/history.py` | Versions: save, restore, verify |
+| `cutwillow/check.py` | Compares a version with the one before it |
 | `cutwillow/project.py` | Which project files to keep, and which to leave out |
 | `cutwillow/library.py` | Saved requests and templates |
 | `cutwillow/setup.py` | The section added to an assistant's instructions |
