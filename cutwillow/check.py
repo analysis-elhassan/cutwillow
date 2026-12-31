@@ -6,7 +6,7 @@ import array, contextlib, math, mmap, operator, os, shutil, subprocess, sys, tem
 from . import history
 from .files import AppError, lock, probe, read_json, tool, write_json
 
-FORMAT = 1            # raise it when the comparing changes, so old results are made again
+FORMAT = 2            # raise it when the comparing changes, so old results are made again
 RATE = 4              # looks per second at the new video
 FINE = 3              # times as many at the older one, so a moment can be found between two looks
 W, H = 64, 36         # size of the small pictures
@@ -117,6 +117,23 @@ def _runs(flags, join, least):
     return [r for r in out if r[1] - r[0] >= least]
 
 
+def _belongs_beside(run, e, edits):
+    """Is this stretch only the end of the listed change before e, or the start of the one after it? Then it doesn't
+    show that e happened. When it reaches well into e, or nothing else is listed there, it does."""
+    x, y = run[0] / RATE, run[1] / RATE
+    start, end = e["start"], e["end"]
+    reach = max(0.5, min(EDGE, (end - start) / 2))
+    for o in edits:
+        if o is e or "start" not in o or o.get("shift") or not (x <= o["end"] and y > o["start"]):
+            continue
+        if o["start"] < start and o["end"] <= start + 0.25 and x < start - 0.25 and y < start + reach:
+            return True
+        if o["start"] > start and o["start"] >= end - 0.25 and y > end + 0.25:
+            if x > end - reach if end - start >= 1 else abs(x - o["start"]) < abs(x - start):
+                return True
+    return False
+
+
 def compare(older, newer, edits):
     """-> {changes: [{state, kind?, total?} per edit], extra: [{kind, start, end} or {kind: 'length', seconds}], more}
     state: seen, unseen, length (the length agrees), off (it doesn't) or none (no time was given)."""
@@ -201,10 +218,11 @@ def compare(older, newer, edits):
                 changes.append({"state": "off" if missing else "length", "total": round(total, 1)})
                 continue
             pad = EDGE if end - start < 1 else 0.25
-            hit = [k for k, runs in (("picture", see), ("sound", hear)) if any(x / RATE < end + pad and y / RATE > start - pad for x, y in runs)]
-            changes.append({"state": "seen", "kind": hit[0]} if hit else {"state": "unseen"})
+            mine = [(k, r) for k, runs in (("picture", see), ("sound", hear)) for r in runs
+                    if r[0] / RATE < end + pad and r[1] / RATE > start - pad and not _belongs_beside(r, e, edits)]
+            changes.append({"state": "seen", "kind": mine[0][0]} if mine else {"state": "unseen"})
             if end - start < 1:      # only a moment was given: the whole change that begins there is the one it means
-                owned += [(x / RATE - EDGE, y / RATE + EDGE) for x, y in see + hear if x / RATE < end + pad and y / RATE > start - pad]
+                owned += [(x / RATE - EDGE, y / RATE + EDGE) for _, (x, y) in mine]
         extra = []
         for kind, runs in (("picture", see), ("sound", hear)):
             free = [any(x <= i < y for x, y in runs) and not any(p <= i / RATE < q for p, q in owned) for i in range(len(seen))]

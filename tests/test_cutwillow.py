@@ -638,6 +638,28 @@ class Check(Base):
         self.assertEqual([x["kind"] for x in self.states(a, loud)[1]], ["sound"])
         self.assertEqual(self.states(a, self.make("small.mp4", "-i", a, "-r", "24", "-s", "426x240", "-c:v", "mpeg4", "-q:v", "9")), ([], []))
 
+    def test_a_change_beside_a_missing_one_is_not_proof_of_it(self):
+        a = self.make("a.mp4", "-f", "lavfi", "-i", "color=gray:s=320x180:r=24", "-c:v", "mpeg4")
+
+        def boxed(name, when):
+            return self.make(name, "-i", a, "-vf", f"drawbox=40:40:90:60:white:fill:enable='{when}'", "-c:v", "mpeg4", "-q:v", "2")
+        first, last = boxed("first.mp4", "between(t,0,4)"), boxed("last.mp4", "gte(t,4)")
+        both = boxed("both.mp4", "between(t,0,4)+between(t,5,7)")
+        short = boxed("short.mp4", "between(t,1,4.6)")
+        for film, changes, want in (
+                (first, ("0:00-0:04 bigger title", "0:04-0:07 light on the boat"), ["seen", "unseen"]),
+                (first, ("0:04-0:07 light on the boat", "0:00-0:04 bigger title"), ["unseen", "seen"]),      # listed in any order
+                (first, ("0:00-0:04 bigger title", "0:04 light on the boat"), ["seen", "unseen"]),
+                (first, ("0:00 bigger title", "0:04-0:07 light on the boat"), ["seen", "unseen"]),
+                (first, ("0:00-0:03 bigger title", "0:04-0:07 light on the boat"), ["seen", "unseen"]),      # the title stayed a second too long
+                (last, ("0:00-0:04 bigger title", "0:04-0:08 light on the boat"), ["unseen", "seen"]),
+                (last, ("0:01-0:04 bigger title", "0:04 light on the boat"), ["unseen", "seen"]),
+                (both, ("0:00-0:04 bigger title", "0:04-0:07 light on the boat"), ["seen", "seen"]),
+                (short, ("0:01-0:04 bigger title", "0:04 light on the boat"), ["seen", "seen"]),
+                (last, ("0:04 light on the boat", "0:05 bird"), ["seen", "seen"])):
+            with self.subTest(film=os.path.basename(film), changes=changes):
+                self.assertEqual(self.states(a, film, *changes)[0], want)
+
     def test_the_answer_is_kept_and_reaches_the_window_and_the_assistant(self):
         v = os.path.join(self.dir, "Film 2.mp4")
         shutil.copy(self.film(1), os.path.join(self.dir, "Film.mp4"))
