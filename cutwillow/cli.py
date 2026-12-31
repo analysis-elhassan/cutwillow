@@ -1,6 +1,6 @@
 """Commands, mainly for an AI assistant that edits the video. With no command, the window opens."""
 import argparse, os, sys, time
-from . import APP_NAME, VERSION, check, history, library, notes, setup
+from . import APP_NAME, VERSION, check, history, library, notes, setup, update
 from .files import AppError, clock, is_video
 
 GUIDE = """How to work on a video with {app}
@@ -109,6 +109,8 @@ def parser():
     a.add_argument("number", nargs="?", type=lambda x: int(x.lstrip("vV")), help="the newest one if left out")
     a = s.add_parser("verify", help="check that every saved copy is intact")
     a.add_argument("folder", nargs="?", default=".")
+    a = s.add_parser("updates", help="ask GitHub for the newest version number when the window opens: on or off")
+    a.add_argument("choice", nargs="?", choices=["on", "off"])
     s.add_parser("guide", help="instructions for an AI assistant")
     return p
 
@@ -193,6 +195,10 @@ def run(args):
         from .server import command
         changed = setup.set_up(args.folder, command(), args.remove)
         print("\n".join(f"Updated {p}" for p in changed) or "Nothing to change.")
+    elif args.cmd == "updates":
+        if args.choice:
+            update.turn(args.choice == "on")
+        print(f"Checking for new versions is {'on' if update.state()['on'] else 'off'}.")
     elif args.cmd == "library":
         in_library(args)
     else:

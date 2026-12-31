@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- The installer shows how Cutwillow treats your privacy. The first time, you can turn off the check for new versions there.
+- Windows shows the name and version of both Cutwillow programs under Properties.
+
 ## 0.5.1
 
 - Cutwillow tells you when a new version is out, with a Download button. Not now keeps it quiet for three days, and nothing installs by itself.
