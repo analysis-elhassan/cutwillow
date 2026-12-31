@@ -45,8 +45,12 @@ function svg(tag, props) {
   return e;
 }
 const line = (text, onclick, props = {}) => el("button", { className: "line", textContent: text, onclick, ...props });
+const inFolder = () => info.folder + (info.folder.startsWith("/") ? "/" : "\\");
+/* This window's own number. The helper stays as long as a window is open, even one that sleeps in the background. */
+const windowId = Math.random().toString(36).slice(2), GONE = "Cutwillow's helper stopped. Close this window and open Cutwillow again.";
+addEventListener("pagehide", () => navigator.sendBeacon(url("api/bye", { w: windowId })));
 async function call(p, args, body) {
-  const r = await fetch(url(p, args), body ? { method: "POST", body: JSON.stringify(body) } : {});
+  const r = await fetch(url(p, { w: windowId, ...args }), body ? { method: "POST", body: JSON.stringify(body) } : {}).catch(() => { throw new Error(GONE); });
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || "Something went wrong.");
   return d;
@@ -182,6 +186,7 @@ $("pickBtn").onclick = pick;
 async function openPath(path, at = 0) {
   try { info = await call("api/open", { path }); }
   catch (e) { return status(e.message); }
+  status("");
   cancelNote();
   old = cmp = sel = null;
   $("empty").hidden = true; document.querySelector("main").hidden = $("nameWrap").hidden = $("focusBtn").hidden = false;
@@ -196,7 +201,7 @@ async function openPath(path, at = 0) {
 /* Look at a version. When it is still a file in the folder, that file is opened, so notes can be written on it. */
 function watch(x, at = v.currentTime) {
   cmp = null; sel = null;
-  if (x?.live && x.file.toLowerCase() !== info.name.toLowerCase()) return openPath(info.folder + "\\" + x.file, at);
+  if (x?.live && x.file.toLowerCase() !== info.name.toLowerCase()) return openPath(inFolder() + x.file, at);
   cancelNote();
   old = x && x.number !== info.history.current ? x : null;
   render(); load(at); showCurrent();
@@ -206,7 +211,7 @@ const showCurrent = () => $("tree").querySelector("[aria-current=true]")?.scroll
 const source = x => !x || (x.number === info.history.current && !old) ? url("media", { path: info.path, v: info.stamp })
   : url("version", { path: info.path, key: info.history.key, n: x.number });
 function setSource(video, src, at) {
-  if (video.getAttribute("src") === src) return;
+  if (video.getAttribute("src") === src && !video.error) return;      // one that failed is tried again
   video.pause();
   video.addEventListener("loadedmetadata", () => { video.currentTime = Math.min(at, Math.max(0, video.duration - 0.05)); }, { once: true });
   video.src = src;
@@ -412,12 +417,12 @@ function changeLine(e) {
   b.dataset.a = e.start; b.dataset.b = e.end;
   return b;
 }
-const noteAct2 = (n, what, body = {}) => noteAct(what, { id: n.id, on: info.folder + "\\" + n.file, ...body });
+const noteAct2 = (n, what, body = {}) => noteAct(what, { id: n.id, on: inFolder() + n.file, ...body });
 function noteRow(n) {
   const on = sel === n.id, state = n.done ? (n.fixedIn ? `Fixed in V${n.fixedIn}` : "Done") : (n.own ? "Open" : `Still open from V${n.version}, written at ${fmt(n.seconds)}`) + (n.drawing ? ", with a drawing" : "");
   const row = el("button", { className: "row n" + (on ? " on" : ""), onclick: () => showNote(n) }, el("time", { textContent: short(n.at) }), el("span", {}, n.text, el("small", { textContent: state })));
   if (!on) return [row];
-  const still = n.frame && (!n.own || n.drawing) ? el("img", { src: url("still", { path: info.folder + "\\" + n.file, file: n.frame }), alt: `The picture when this note was written, at ${fmt(n.seconds)}`, onerror() { this.remove(); } }) : null;
+  const still = n.frame && (!n.own || n.drawing) ? el("img", { src: url("still", { path: inFolder() + n.file, file: n.frame }), alt: `The picture when this note was written, at ${fmt(n.seconds)}`, onerror() { this.remove(); } }) : null;
   return [row, el("div", { className: "more" }, still, el("div", { className: "acts" },
     line(n.done ? "Reopen" : "Mark as fixed", () => noteAct2(n, "update", { done: !n.done })),
     line("Edit", () => { const t = prompt(`Edit the note at ${fmt(n.seconds)}`, n.text); if (t?.trim()) noteAct2(n, "update", { text: t }); }),
@@ -1119,7 +1124,7 @@ setInterval(async () => {
       const f = d.videos.find(f => !had.has(f.path) && !all().some(x => x.file === f.name));
       if (f) status(`A new video is in this folder: ${f.name}`, { "Open it": () => openPath(f.path) });
     }
-  } catch (e) { status(e instanceof TypeError ? "Cutwillow's helper stopped. Close this window and open Cutwillow again." : e.message); }
+  } catch (e) { status(e.message); }
 }, 5000);
 
 (async () => {

@@ -449,6 +449,20 @@ class Server(Base):
             with mock.patch("json.load", side_effect=[files.read_json(p), here]):
                 self.assertIsNone(server.running(p))
 
+    def test_the_helper_waits_for_a_window_that_sleeps(self):
+        self.assertEqual(self.app.patience(), 180)
+        self.ask("/api/ping", w="a")
+        self.ask("/api/ping", w="b")
+        self.ask("/api/bye", {}, w="a")
+        self.assertGreater(self.app.patience(), 3600)      # b is still open, however quiet
+        self.assertEqual(self.ask("/api/bye", {}, w="b", t="wrong")[0], 403)
+        self.assertGreater(self.app.patience(), 3600)
+        self.ask("/api/bye", {}, w="b")
+        self.assertEqual(self.app.patience(), 180)
+        self.ask("/api/ping", w="c")
+        self.app.windows["c"] -= 13 * 3600      # lost without a goodbye
+        self.assertEqual(self.app.patience(), 180)
+
     def test_ranges(self):
         v = self.video(data=b"0123456789")
         for ask, want in {"bytes=2-4": (206, b"234"), "bytes=-3": (206, b"789"), "bytes=-99": (206, b"0123456789"), "bytes=50-": (416, b"")}.items():
