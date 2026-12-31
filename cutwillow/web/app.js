@@ -962,26 +962,26 @@ $("libAdd").onclick = () => libraryAct(async () => {
 /* ---------- the tour: one real round on a sample film ---------- */
 const DEMO = "Move the caption up a little";
 const para = text => el("p", { textContent: text });
-/* Six steps, one idea each. at: what is lit up while the step shows. before: does the step for you, so you see it happen. */
+/* Six steps, one idea each. at: what the arrow points at, then what else stays bright. before: does the step for you, so you see it happen. */
 const STEPS = [
-  { title: "Welcome to Cutwillow", next: "Show me how", skip: "Skip",
+  { title: "Welcome to Cutwillow", next: "Show me how", stay: "Not now",
     text: () => [para("Your AI assistant edits the video. Cutwillow helps you tell it what to fix, and keeps every version safe."), para("Let's try it once on a sample film. It takes a minute, and you can't break anything.")] },
-  { at: ["#screen", "#playBtn"], title: "Watch your video", text: () => [para("Press Play and look for anything you want changed. Here, the caption is too low.")],
+  { at: ["#playBtn", "#screen"], title: "Watch your video", text: () => [para("Press Play and look for anything you want changed. Here, the caption is too low.")],
     before: () => go(4.4) },
   { at: ["#noteBtn"], title: "Something wrong? Press here", text: () => [para("The video stops, so your assistant knows the exact moment you mean.")] },
   { at: ["#compose", "#screen"], title: "Say what to change", text: () => [para("Write it in your own words. You can also draw on the picture to show where. We did one for you.")],
     before: () => showDemo(), undo: () => cancelNote() },
-  { at: ["#talkBtn"], title: "Rather talk than type?", text: () => canTalk
+  { at: ["#talkBtn:not([hidden]), #noteText"], title: "Rather talk than type?", text: () => canTalk
       ? [para("Press Talk, say what should change, and press it again. Cutwillow writes it down for you."), para("It's free, and your voice stays on this computer.")]
       : [para("Click in the box, press Windows + H, and say what should change.")],
     before: () => { if (pendingAt === null) return showDemo(); }, undo: () => stopTalk(false) },
   { at: ["#request"], title: "Give it to your assistant", text: () => [para("Press this button, then paste into your assistant, such as Claude Code. It makes the new version for you.")],
     before: async () => { if (pendingAt === null) return; if (openNotes().some(n => n.text === DEMO)) cancelNote(); else { await saveNote(); status(""); } } },
   { at: ["#rail"], title: "Your new version appears here", text: () => [para("The newest is on top. Older ones stay, so you can always go back.")] },
-  { at: ["#screen", "#mode"], title: "Compare old and new", text: () => [para("Press Compare, then drag the line to see what changed.")],
+  { at: ["#mCompare", "#screen"], title: "Compare old and new", text: () => [para("Press Compare, then drag the line to see what changed.")],
     before: async () => { how = "wipe"; setCompare(true); go(1.5); slideDemo(); }, after: () => { if (cmp) return watch(me(), 4.4); } },
-  { title: "You're ready", next: "Open my video", skip: "Stay with the sample", last: true,
-    text: () => [el("ol", {}, el("li", { textContent: "Open your video and save it as a version." }), el("li", { textContent: canTalk ? "Press T where something is wrong, and say it. Or N to type." : "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Press Help to see this again.")] },
+  { title: "You're ready", next: "Open my video", stay: "Stay with the sample", last: true,
+    text: () => [el("ol", {}, el("li", { textContent: "Open your video and save it as a version." }), el("li", { textContent: canTalk ? "Press T where something is wrong, and say it. Or N to type." : "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Help shows this tour again.")] },
 ];
 async function showDemo() { await startNote(); $("noteText").value = DEMO; shapes = [{ tool: "box", points: [[0.225, 0.75], [0.775, 0.91]] }]; showInk(); }
 let tourAt = -1, tourBack = null, tourBusy = false;
@@ -999,7 +999,7 @@ async function slideDemo() {      // the line moves by itself for a moment, to s
 }
 async function startTour() {
   if (touring()) return;
-  menu(false); cancelNote();
+  menu(false); $("help").hidePopover(); closeNews(); cancelNote();
   tourBack = info && !info.sample ? { path: info.path, at: v.currentTime } : null;
   $("tour").hidden = false;
   await showStep(0);
@@ -1018,33 +1018,67 @@ async function showStep(i) {
     }
     tourAt = i;
     await s.before?.();
-    $("tipCount").textContent = i && !s.last ? `Step ${i} of ${STEPS.length - 2}` : ""; $("tipCount").hidden = !i || !!s.last;
+    const steps = STEPS.length - 2, inside = i > 0 && !s.last;
+    $("dots").replaceChildren(...(inside ? Array.from({ length: steps }, (_, n) => el("i", { className: n + 1 === i ? "on" : n + 1 < i ? "past" : "" })) : []));
+    $("dots").setAttribute("aria-label", inside ? `Step ${i} of ${steps}` : ""); $("dots").hidden = !inside;
     $("tipTitle").textContent = s.title; $("tipText").replaceChildren(...s.text());
-    $("tipNext").textContent = s.last && tourBack ? "Back to my video" : s.next || "Next"; $("tipSkip").textContent = s.skip || "Stop the tour"; $("tipBack").hidden = !i || !!s.last;
+    $("tipNextText").textContent = s.last && tourBack ? "Back to my video" : s.next || "Next";
+    $("tipStay").textContent = s.stay || ""; $("tipStay").hidden = !s.stay; $("tipBack").hidden = !inside; $("tipLogo").hidden = !!s.at;
     $("tip").classList.toggle("wide", !s.at);
     placeTip(true);
-    $("tip").classList.remove("new"); void $("tip").offsetWidth; $("tip").classList.add("new");
+    for (const x of [$("tip"), $("point")]) { x.classList.remove("new"); void x.getBoundingClientRect(); x.classList.add("new"); }
+    $("tour").classList.add("moving");      // from now on the light and the card glide to the next place
     $("tipNext").focus({ preventScroll: true });
   } catch (e) { tourBusy = false; await endTour(); status(e.message); }
   tourBusy = false;
 }
 function placeTip(scroll) {
   if (!touring()) return;
-  const lit = (STEPS[tourAt].at || []).map(q => document.querySelector(q)), tip = $("tip"), W = innerWidth, H = innerHeight, gap = 14;
+  const lit = (STEPS[tourAt].at || []).map(q => document.querySelector(q)).filter(t => t?.getClientRects().length), tip = $("tip"), W = innerWidth, H = innerHeight, gap = 92;
   if (scroll) lit.forEach(t => t.scrollIntoView({ block: "nearest" }));
   const boxes = lit.map(t => { const r = t.getBoundingClientRect(); return { l: Math.max(3, r.left - 6), t: Math.max(3, r.top - 6), r: Math.min(W - 3, r.right + 6), b: Math.min(H - 3, r.bottom + 6) }; }).filter(x => x.r > x.l && x.b > x.t);
-  const c = 10, hole = x => `M${x.l + c} ${x.t}H${x.r - c}a${c} ${c} 0 0 1 ${c} ${c}V${x.b - c}a${c} ${c} 0 0 1 ${-c} ${c}H${x.l + c}a${c} ${c} 0 0 1 ${-c} ${-c}V${x.t + c}a${c} ${c} 0 0 1 ${c} ${-c}Z`;
-  $("dim").style.clipPath = `path(evenodd, "M0 0H${W}V${H}H0Z${boxes.map(hole).join("")}")`;
-  $("spots").replaceChildren(...boxes.map(x => { const s = el("div", { onclick: () => moveTour(1) }); Object.assign(s.style, { left: x.l + "px", top: x.t + "px", width: x.r - x.l + "px", height: x.b - x.t + "px" }); return s; }));
-  /* Beside, above or below what is lit; the place that covers the least of it wins. */
-  const w = tip.offsetWidth, h = tip.offsetHeight, places = [[(W - w) / 2, (H - h) / 2]];
-  if (boxes.length) places.length = 0;
-  for (const x of boxes) for (const y of [x.t, (x.t + x.b - h) / 2, x.b - h]) places.push([x.r + gap, y], [x.l - gap - w, y]);
-  for (const x of boxes) for (const l of [x.r - w, (x.l + x.r - w) / 2, x.l]) places.push([l, x.t - gap - h], [l, x.b + gap]);
-  for (const x of boxes.slice(0, 1)) places.push([x.r - w - 12, x.t + 12]);
-  const fit = (n, most) => Math.min(Math.max(12, n), Math.max(12, most)), covers = ([l, t]) => boxes.reduce((s, x) => s + Math.max(0, Math.min(l + w, x.r) - Math.max(l, x.l)) * Math.max(0, Math.min(t + h, x.b) - Math.max(t, x.t)), 0);
-  const spots = places.map(([l, t]) => [fit(l, W - w - 12), fit(t, H - h - 12)]), [l, t] = spots.reduce((best, q) => covers(q) < covers(best) - 1 ? q : best);
+  /* Always two holes, so the light can glide from one step to the next. An unused one has no size. */
+  const none = { l: W / 2, t: H / 2, r: W / 2, b: H / 2 }, holes = [boxes[0] || none, boxes[1] || none];
+  const hole = x => { const c = Math.min(12, (x.r - x.l) / 2, (x.b - x.t) / 2); return `M${x.l + c} ${x.t}H${x.r - c}a${c} ${c} 0 0 1 ${c} ${c}V${x.b - c}a${c} ${c} 0 0 1 ${-c} ${c}H${x.l + c}a${c} ${c} 0 0 1 ${-c} ${-c}V${x.t + c}a${c} ${c} 0 0 1 ${c} ${-c}Z`; };
+  $("dim").style.clipPath = `path(evenodd, "M0 0H${W}V${H}H0Z${holes.map(hole).join("")}")`;
+  document.querySelectorAll(".spot").forEach((s, i) => { const x = holes[i]; s.hidden = !boxes[i]; Object.assign(s.style, { left: x.l + "px", top: x.t + "px", width: x.r - x.l + "px", height: x.b - x.t + "px" }); });
+  /* The card goes near what the arrow points at, with room for the arrow, where it covers the least. */
+  const w = tip.offsetWidth, h = tip.offsetHeight, aim = boxes[0], places = [];
+  const fit = (n, most) => Math.min(Math.max(12, n), Math.max(12, most));
+  const over = (l, t, x) => Math.max(0, Math.min(l + w, x.r) - Math.max(l, x.l)) * Math.max(0, Math.min(t + h, x.b) - Math.max(t, x.t));
+  if (!aim) places.push([(W - w) / 2, (H - h) / 2]);
+  else {
+    const mx = (aim.l + aim.r) / 2, my = (aim.t + aim.b) / 2;
+    for (const y of [my - h / 2, my - h - 24, my + 24]) places.push([aim.r + gap, y], [aim.l - gap - w, y]);
+    for (const x of [mx - w / 2, mx - w - 40, mx + 40]) places.push([x, aim.t - gap - h], [x, aim.b + gap]);
+  }
+  const cost = ([l, t]) => boxes.reduce((s, x, i) => s + over(l, t, x) * (i ? 1 : 50), 0);
+  const [l, t] = places.map(([l, t]) => [fit(l, W - w - 12), fit(t, H - h - 12)]).reduce((best, q) => cost(q) < cost(best) - 1 ? q : best);
   tip.style.left = l + "px"; tip.style.top = t + "px";
+  drawArrow({ l, t, r: l + w, b: t + h }, aim);
+}
+/* A curved arrow from the card to the edge of what it is about. */
+function drawArrow(from, to) {
+  const near = (n, a, b) => Math.min(Math.max(n, a), b), mid = x => [(x.l + x.r) / 2, (x.t + x.b) / 2];
+  const show = (d, tip) => { $("pointLine").setAttribute("d", d); $("pointTip").setAttribute("d", tip); };
+  if (!to) return show("", "");
+  const across = from.l >= to.r || from.r <= to.l, [fx, fy] = mid(from), [tx, ty] = mid(to);
+  const inset = (a, b) => Math.min(26, (b - a) / 2);
+  let sx, sy, ex, ey, bx, by;      // start, end, and the bend between them
+  if (across) {
+    const right = from.l >= to.r;
+    sx = right ? from.l : from.r; ex = right ? to.r + 7 : to.l - 7;
+    ey = near(fy, to.t + inset(to.t, to.b), to.b - inset(to.t, to.b)); sy = near(ey + (ey > fy ? -34 : 34), from.t + 24, from.b - 24);
+    bx = (sx + ex) / 2; by = ey;
+  } else {
+    const below = from.t >= to.b;
+    if (!below && from.b > to.t) return show("", "");      // the card had to cover it
+    sy = below ? from.t : from.b; ey = below ? to.b + 7 : to.t - 7;
+    ex = near(fx, to.l + inset(to.l, to.r), to.r - inset(to.l, to.r)); sx = near(ex + (ex > fx ? -44 : 44), from.l + 30, from.r - 30);
+    bx = ex; by = (sy + ey) / 2;
+  }
+  const turn = Math.atan2(ey - by, ex - bx), wing = side => `${ex - 13 * Math.cos(turn + side)} ${ey - 13 * Math.sin(turn + side)}`;
+  show(`M${sx} ${sy}Q${bx} ${by} ${ex} ${ey}`, `M${wing(0.55)}L${ex} ${ey}L${wing(-0.55)}`);
 }
 async function moveTour(by) {
   if (tourBusy || !touring()) return;
@@ -1056,7 +1090,7 @@ async function moveTour(by) {
 }
 async function endTour(goBack = true) {
   const s = STEPS[tourAt], left = tourAt;
-  tourAt = -1; $("tour").hidden = true;
+  tourAt = -1; $("tour").hidden = true; $("tour").classList.remove("moving");
   await s?.after?.();
   if (pendingAt !== null) cancelNote();
   call("api/tour", {}, { done: true }).catch(() => {});
@@ -1065,8 +1099,9 @@ async function endTour(goBack = true) {
 }
 $("tipNext").onclick = () => moveTour(1);
 $("tipBack").onclick = () => moveTour(-1);
-$("tipSkip").onclick = () => endTour();
-$("helpBtn").onclick = startTour;
+$("tipSkip").onclick = $("tipStay").onclick = () => endTour();
+document.querySelectorAll(".spot").forEach(s => { s.onclick = () => moveTour(1); });
+$("helpTour").onclick = startTour;
 addEventListener("resize", () => placeTip(false));
 $("tour").addEventListener("keydown", e => {
   if (e.key === "Tab") {      // stay inside the card
@@ -1074,6 +1109,68 @@ $("tour").addEventListener("keydown", e => {
     e.preventDefault(); all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus();
   }
 });
+
+/* ---------- the Help menu, a new version, and the star ---------- */
+let updates = null;      // the choices the helper keeps: { on, version, ask, star }
+const keep = body => call("api/update", {}, body);
+function closeNews() { $("news").hidden = true; }
+/* A small card in the corner. It waits for an answer and never gets in the way of the video. */
+function news(title, text, acts) {
+  $("newsTitle").textContent = title; $("newsText").replaceChildren(...text);
+  $("newsActs").replaceChildren(...Object.entries(acts).map(([name, run], i) => el("button", { className: i ? "line" : "gold", textContent: name, onclick: () => Promise.resolve(run()).catch(e => status(e.message)) })));
+  $("news").hidden = false;
+}
+/* The newest release on GitHub: a plain question, with nothing in it about the person, their videos or this copy. */
+async function newest() {
+  const r = await fetch(updates.ask, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error("GitHub didn't answer.");
+  const d = await r.json();
+  if (!d.assets?.some(x => x.name === "Cutwillow-Setup.exe")) throw new Error("That release isn't ready.");
+  return d;
+}
+/* asked: the person pressed the button, so it answers even when there is nothing new. Otherwise it stays quiet. */
+async function checkNew(asked) {
+  if (!asked && !updates.on) return;
+  let d;
+  try { d = await newest(); } catch { if (asked) status("Couldn't reach GitHub. Check your internet connection and try again."); return; }
+  const { new: n, rest } = await keep({ found: d.tag_name });
+  if (!n) { if (asked) status(`You have the newest version, ${updates.version}.`); return; }
+  $("newBtn").hidden = false; $("newBtn").onclick = () => tellNew(n, d.body);
+  if (asked || !rest && !touring()) tellNew(n, d.body);
+}
+function tellNew(n, body) {
+  const points = String(body || "").split("\n").filter(x => /^[-*] /.test(x)).slice(0, 3).map(x => x.slice(2).replace(/[`*]/g, "").trim().replace(/^(.+?[.!?])\s.*$/, "$1"));
+  news("A new version of Cutwillow is ready", [
+    para(`Version ${n}. You have ${updates.version}.`),
+    points.length ? el("ul", {}, ...points.map(x => el("li", { textContent: x }))) : "",
+    el("button", { className: "link", textContent: "See everything new", onclick: () => keep({ get: "notes" }).catch(e => status(e.message)) })],
+  { "Download": async () => {
+      const { installer } = await keep({ get: "app" });
+      if (!installer) return closeNews();
+      news("Your download has started", [el("ol", {}, el("li", { textContent: "Look for Cutwillow-Setup.exe in your browser's downloads." }), el("li", { textContent: "Close this window, then open that file." }), el("li", { textContent: "If Windows says it protected your PC, choose More info, then Run anyway." })), para("Your videos, notes and versions stay as they are.")], { "OK": closeNews });
+    },
+    "Not now": () => { closeNews(); return keep({ later: n }); } });
+}
+/* Once ever, after a third version of the person's own video, and only while nothing is going on. */
+let lastTouch = performance.now();
+for (const kind of ["pointerdown", "pointermove", "keydown", "wheel"]) addEventListener(kind, () => { lastTouch = performance.now(); }, { passive: true, capture: true });
+function maybeStar() {
+  const calm = performance.now() - lastTouch > 8000 && performance.now() > 120000 && !document.hidden && v.paused && !cmp && !talk && pendingAt === null;
+  if (!calm || !updates?.star || !info || info.sample || all().length < 3 || touring() || document.querySelector("dialog[open]") || !$("news").hidden || !$("newBtn").hidden || !$("toast").hidden) return;
+  updates.star = false; keep({ star: false }).catch(() => {});
+  news("Is Cutwillow useful to you?", [para("A star on GitHub helps other people find it.")], { "Star on GitHub": () => { closeNews(); return keep({ star: true }); }, "No thanks": closeNews });
+}
+$("help").addEventListener("toggle", e => {
+  if (e.newState !== "open") return;
+  const r = $("helpBtn").getBoundingClientRect();
+  $("help").style.top = r.bottom + 6 + "px"; $("help").style.right = Math.max(8, innerWidth - r.right) + "px";
+});
+$("helpNew").onclick = () => { $("help").hidePopover(); if (updates) checkNew(true); };
+$("helpStar").onclick = () => { $("help").hidePopover(); if (updates) updates.star = false; keep({ star: true }).catch(e => status(e.message)); };
+$("updatesOn").onchange = async e => {
+  try { updates = await keep({ on: e.target.checked }); if (!updates.on) { closeNews(); $("newBtn").hidden = true; } }
+  catch (x) { e.target.checked = !e.target.checked; status(x.message); }
+};
 
 /* ---------- keyboard ---------- */
 document.addEventListener("keydown", e => {
@@ -1107,6 +1204,7 @@ document.addEventListener("keydown", e => {
 setInterval(async () => {
   try {
     if (!info) return void await call("api/ping");
+    maybeStar();
     const path = info.path, d = await call("api/open", { path, refresh: 1 });
     if (!info || info.path !== path || document.querySelector("dialog[open]") || document.activeElement?.id === "why" || touring()) return;
     const { stamp } = info, before = all().length, had = new Set(info.videos.map(f => f.path));
@@ -1129,6 +1227,9 @@ setInterval(async () => {
 
 (async () => {
   const { seen } = await call("api/tour");
+  updates = await call("api/update");
+  $("helpVersion").textContent = updates.version; $("updatesOn").checked = updates.on;
+  if (seen) checkNew().catch(() => {});      // not on the very first opening: that one starts with the tour, and is new anyway
   if (qs.get("video")) {
     await openPath(qs.get("video"));
     if (!seen) startTour();

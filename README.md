@@ -19,7 +19,7 @@ A willow can grow a whole new tree from one cutting. Your video can grow from an
 - **A library of requests** you use again and again, such as "Make a {seconds}-second Short about {topic}".
 - **Works with any assistant that can run commands,** such as Claude Code or Codex.
 - **Talk instead of typing.** Press Talk and say what should change. Cutwillow writes it down on your computer, free and without internet, in about 100 languages (English works best).
-- **Private.** No account, no upload, no tracking. Everything stays on your computer.
+- **Private.** No account, no upload, no tracking. Your videos, notes and versions stay on your computer.
 
 <p align="center"><img src="assets/screenshot.jpg" alt="The Cutwillow window: versions as a tree on the left, the video with its changes and notes in the middle, and what was asked on the right" width="860"></p>
 
@@ -32,6 +32,12 @@ Cutwillow doesn't cut video itself. Your assistant makes the edit; Cutwillow car
 Download [Cutwillow-Setup.exe](https://github.com/analysis-elhassan/cutwillow/releases/latest/download/Cutwillow-Setup.exe) and open it. You don't need Python or an administrator account.
 
 Windows may say "Windows protected your PC", because the installer isn't signed yet. You can compare its SHA-256 with the one on the [release page](../../releases/latest) before choosing **More info**, then **Run anyway**.
+
+### New versions
+
+When you open Cutwillow, it asks GitHub for the newest version number. If there is a newer one, you see a message with **Download** and **Not now**. Nothing installs by itself: you open the file you downloaded, and your notes and versions stay as they are.
+
+The question has nothing in it about you or your videos. Like any website you visit, GitHub sees your internet address. You can turn this off under **Help**, and then Cutwillow doesn't go online at all unless you press a button that does. Versions before 0.5.1 don't have this message, so download the newest one once yourself.
 
 ### Or run it from the code
 
@@ -49,7 +55,7 @@ Checking changes needs [FFmpeg](https://ffmpeg.org/download.html). If you don't 
 
 ## How it works
 
-The first time you open Cutwillow, a one-minute tour shows you these steps on a sample film. Press **Help** to see it again.
+The first time you open Cutwillow, a one-minute tour shows you these steps on a sample film. It is always there under **Help**.
 
 1. Open a video and press **Save as version**. That's V1.
 2. Pause where something is wrong, press **N**, write a note, and draw on the picture if it helps. Or press **T** and say it.
@@ -90,7 +96,7 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 
 ### What the check can and can't tell
 
-It compares the picture and the loudness of the sound, four times a second, on your computer. So it can say that something changed at a moment, not whether the change is right or good. It can miss very small changes, and it doesn't check a change without a time. A one-hour video takes a few minutes.
+It compares the picture and the loudness of the sound, four times a second, on your computer. So it can say that something changed at a moment, not whether the change is right or good. It can miss very small changes, and it doesn't check a change without a time. When two listed changes happen at the same time, it can't tell which of them it saw. A one-hour video takes a few minutes.
 
 ## Where your things are
 

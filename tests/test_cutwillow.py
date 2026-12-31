@@ -2,7 +2,7 @@
 import base64, contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cutwillow import check, cli, files, history, library, notes, project, server, setup, talk
+from cutwillow import check, cli, files, history, library, notes, project, server, setup, talk, update
 from cutwillow.files import AppError
 
 
@@ -509,6 +509,50 @@ class Server(Base):
         self.ask("/api/tour", {"done": True})
         self.assertEqual(self.ask("/api/tour"), (200, b'{"seen": true}'))
 
+    def test_a_new_version_is_told_and_can_wait(self):
+        self.assertEqual([update.number(x) for x in ("v0.10.0", "0.9.1", "v1.0.0-beta", "", None, 3)], [(0, 10, 0), (0, 9, 1), None, None, None, None])
+        post = lambda b: json.loads(self.ask("/api/update", b)[1])
+        with mock.patch.object(update, "VERSION", "0.9.0"):
+            for tag in ("v0.9.0", "v0.8.9", "nightly", None):
+                self.assertEqual(post({"found": tag}), {"new": None, "rest": False})
+            self.assertEqual(post({"found": "v0.10.0"}), {"new": "0.10.0", "rest": False})
+            post({"later": "0.10.0"})
+            self.assertEqual(post({"found": "v0.10.0"}), {"new": "0.10.0", "rest": True})
+            self.assertEqual(post({"found": "v0.11.0"}), {"new": "0.11.0", "rest": False})      # a newer one is news again
+            with mock.patch.object(update.time, "time", return_value=time.time() + update.REST + 9):
+                self.assertFalse(post({"found": "v0.10.0"})["rest"])
+
+    def test_the_check_can_be_turned_off_and_keeps_other_choices(self):
+        self.ask("/api/tour", {"done": True})
+        self.assertTrue(json.loads(self.ask("/api/update")[1])["on"])
+        self.assertFalse(json.loads(self.ask("/api/update", {"on": False})[1])["on"])
+        self.assertFalse(json.loads(self.ask("/api/update")[1])["on"])
+        self.assertEqual(self.ask("/api/tour"), (200, b'{"seen": true}'))
+
+    def test_the_star_is_asked_for_once(self):
+        self.assertTrue(json.loads(self.ask("/api/update")[1])["star"])
+        with mock.patch.object(update.webbrowser, "open") as page:
+            self.assertFalse(json.loads(self.ask("/api/update", {"star": False})[1])["star"])
+            page.assert_not_called()
+            self.ask("/api/update", {"star": True})
+            page.assert_called_once_with(update.HOME)
+
+    def test_downloading_opens_the_browser_and_lets_go_of_the_app(self):
+        with mock.patch.object(update.webbrowser, "open") as page:
+            self.assertEqual(json.loads(self.ask("/api/update", {"get": "app"})[1]), {"installer": False})      # run from the code
+            page.assert_called_with(update.PAGE)
+            self.assertEqual(self.app.patience(), 180)
+            with mock.patch.object(update.sys, "frozen", True, create=True):
+                self.ask("/api/update", {"get": "notes"})
+                page.assert_called_with(update.PAGE)
+                self.assertEqual(json.loads(self.ask("/api/update", {"get": "app"})[1]), {"installer": True})
+            page.assert_called_with(update.INSTALLER)
+        self.assertEqual(self.app.patience(), 10)      # with the window closed, the installer can replace its files
+
+    def test_the_window_may_only_reach_github_for_the_version(self):
+        with urllib.request.urlopen(self.app.url()) as r:
+            self.assertIn(f"connect-src 'self' {update.ASK};", r.headers["Content-Security-Policy"])
+
     def test_thumbnails_and_notes_of_earlier_versions(self):
         v = self.video("Rev 1.mp4")
         self.ask("/api/version/save", {"new": True}, path=v)
@@ -593,6 +637,28 @@ class Check(Base):
         self.assertEqual(self.states(a, loud, "0:02-0:05 voice louder", "0:06-0:07 voice louder"), (["seen", "unseen"], []))
         self.assertEqual([x["kind"] for x in self.states(a, loud)[1]], ["sound"])
         self.assertEqual(self.states(a, self.make("small.mp4", "-i", a, "-r", "24", "-s", "426x240", "-c:v", "mpeg4", "-q:v", "9")), ([], []))
+
+    def test_a_change_beside_a_missing_one_is_not_proof_of_it(self):
+        a = self.make("a.mp4", "-f", "lavfi", "-i", "color=gray:s=320x180:r=24", "-c:v", "mpeg4")
+
+        def boxed(name, when):
+            return self.make(name, "-i", a, "-vf", f"drawbox=40:40:90:60:white:fill:enable='{when}'", "-c:v", "mpeg4", "-q:v", "2")
+        first, last = boxed("first.mp4", "between(t,0,4)"), boxed("last.mp4", "gte(t,4)")
+        both = boxed("both.mp4", "between(t,0,4)+between(t,5,7)")
+        short = boxed("short.mp4", "between(t,1,4.6)")
+        for film, changes, want in (
+                (first, ("0:00-0:04 bigger title", "0:04-0:07 light on the boat"), ["seen", "unseen"]),
+                (first, ("0:04-0:07 light on the boat", "0:00-0:04 bigger title"), ["unseen", "seen"]),      # listed in any order
+                (first, ("0:00-0:04 bigger title", "0:04 light on the boat"), ["seen", "unseen"]),
+                (first, ("0:00 bigger title", "0:04-0:07 light on the boat"), ["seen", "unseen"]),
+                (first, ("0:00-0:03 bigger title", "0:04-0:07 light on the boat"), ["seen", "unseen"]),      # the title stayed a second too long
+                (last, ("0:00-0:04 bigger title", "0:04-0:08 light on the boat"), ["unseen", "seen"]),
+                (last, ("0:01-0:04 bigger title", "0:04 light on the boat"), ["unseen", "seen"]),
+                (both, ("0:00-0:04 bigger title", "0:04-0:07 light on the boat"), ["seen", "seen"]),
+                (short, ("0:01-0:04 bigger title", "0:04 light on the boat"), ["seen", "seen"]),
+                (last, ("0:04 light on the boat", "0:05 bird"), ["seen", "seen"])):
+            with self.subTest(film=os.path.basename(film), changes=changes):
+                self.assertEqual(self.states(a, film, *changes)[0], want)
 
     def test_the_answer_is_kept_and_reaches_the_window_and_the_assistant(self):
         v = os.path.join(self.dir, "Film 2.mp4")

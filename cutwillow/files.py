@@ -62,6 +62,18 @@ def read_json(path):
         return json.load(f)
 
 
+def settings():
+    """Small choices kept between openings, such as having seen the tour. Empty when there are none or the file is damaged."""
+    try:
+        return dict(read_json(os.path.join(data_dir(), "settings.json")))
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def write_settings(**changes):
+    write_json(os.path.join(data_dir(), "settings.json"), {**settings(), **changes})
+
+
 @contextlib.contextmanager
 def lock(path, wait=30):
     """Only one program or thread at a time. The system frees it if a program dies."""

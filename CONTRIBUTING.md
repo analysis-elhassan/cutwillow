@@ -21,6 +21,7 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 | `cutwillow/library.py` | Saved requests and templates |
 | `cutwillow/setup.py` | The section added to an assistant's instructions |
 | `cutwillow/notes.py` | Review notes and stills |
+| `cutwillow/update.py` | The message about a new version. It shows the first three points of the release notes, so put what matters to people first |
 | `cutwillow/server.py` | The local helper behind the window |
 | `cutwillow/cli.py` | Commands, and the guide for assistants |
 | `cutwillow/web/` | The window: plain HTML, CSS and JavaScript |
@@ -29,7 +30,7 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 ## Promises to keep
 
 - Never delete or overwrite a person's video, notes or versions. Bringing back a version may replace project files, but only after keeping a copy.
-- Never send anything off the computer without asking.
+- Never send anything about the person or their work off the computer. The only thing Cutwillow does online by itself is ask GitHub for the newest version number, and people can turn that off.
 - Older notes and versions must keep opening.
 - Say problems in plain words and tell the person what to do next.
 - Ask in an issue before adding a dependency.

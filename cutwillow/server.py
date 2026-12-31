@@ -1,7 +1,7 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, check, history, library, notes, project, sample, setup, talk
+from . import APP_NAME, VERSION, check, history, library, notes, project, sample, setup, talk, update
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -112,6 +112,7 @@ class App(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(24)
         self.last_seen = time.time() + 90      # time for the window to open
         self.busy = 0
+        self.updating = False      # the installer was asked for, and it can't replace files this helper is using
         self.windows = {}      # open windows, and when each was last heard from
         self.busy_lock = threading.Lock()
         self.pick_lock = threading.Lock()
@@ -127,7 +128,7 @@ class App(ThreadingHTTPServer):
         for w, seen in list(self.windows.items()):
             if time.time() - seen > sleeping:
                 self.windows.pop(w, None)
-        return sleeping if self.windows else idle
+        return sleeping if self.windows else 10 if self.updating else idle
 
     def url(self, video=None):
         q = {"t": self.token, **({"video": video} if video else {})}
@@ -148,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         for k, v in {"Content-Type": ctype, "Content-Length": str(length), "Cache-Control": "no-store",
                      "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
-                     "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'", **extra}.items():
+                     "Content-Security-Policy": f"default-src 'self'; connect-src 'self' {update.ASK}; img-src 'self' blob:; frame-ancestors 'none'", **extra}.items():
             self.send_header(k, v)
         self.end_headers()
 
@@ -236,6 +237,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, WHO)
         if path == "/api/tour":
             return self.reply(200, {"seen": sample.seen()})
+        if path == "/api/update":
+            return self.reply(200, update.state())
         if path == "/api/talk":
             return self.reply(200, {"ready": talk.ready()})
         if path == "/api/recent":
@@ -310,6 +313,20 @@ class Handler(BaseHTTPRequestHandler):
                 sample.done()
                 return self.reply(200, {"ok": True})
             return self.reply(200, {"video": sample.ready()})
+        if path == "/api/update":
+            if "found" in b:
+                return self.reply(200, update.found(b["found"]))
+            if "on" in b:
+                update.turn(b["on"])
+            elif "later" in b:
+                update.later(b["later"])
+            elif "star" in b:
+                update.star(go=bool(b["star"]))
+            elif "get" in b:
+                got = update.fetch(notes=b["get"] == "notes")
+                self.server.updating = self.server.updating or got["installer"]
+                return self.reply(200, got)
+            return self.reply(200, update.state())
         if path == "/api/talk":
             return self.reply(200, {"text": talk.write_down(base64.b64decode(b["sound"]))})
         if path == "/api/setup":
