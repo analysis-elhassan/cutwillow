@@ -695,6 +695,11 @@ class Commands(Base):
         self.assertIn("intact", self.run_cli("verify", self.dir)[1])
         self.assertEqual(self.run_cli("save", a + "x")[0], 1)
 
+    def test_version_check_can_be_turned_off_by_the_installer(self):
+        with mock.patch.dict(os.environ, {"CUTWILLOW_DATA": os.path.join(self.dir, "data")}):
+            for args, now in (((), "on"), (("off",), "off"), ((), "off"), (("on",), "on")):
+                self.assertEqual(self.run_cli("updates", *args), (0, f"Checking for new versions is {now}.\n"))
+
     def test_assistant_uses_projects_forks_and_templates(self):
         files.write_atomic(os.path.join(self.dir, "make.py"), "one")
         files.write_atomic(os.path.join(self.dir, ".env"), "KEY=1")

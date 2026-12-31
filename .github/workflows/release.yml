@@ -5,7 +5,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: ["packaging/**", "cutwillow/__init__.py", ".github/workflows/release.yml"]
+    paths: ["packaging/**", "cutwillow/__init__.py", "PRIVACY.txt", ".github/workflows/release.yml"]
 permissions:
   contents: read
 jobs:
@@ -57,6 +57,36 @@ jobs:
           if ($now -ne "Cutwillow $version") { throw "After updating it says: $now" }
           python packaging/check_app.py $app
           if ($LASTEXITCODE) { throw 'The updated app failed its check' }
+      - name: Install for the first time without the version check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = "$env:LOCALAPPDATA\Programs\Cutwillow"
+          $settings = "$env:LOCALAPPDATA\Cutwillow\settings.json"
+          function Install($more) {
+            $p = Start-Process dist\Cutwillow-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $more" -Wait -PassThru
+            if ($p.ExitCode) { throw "Installing failed: $($p.ExitCode)" }
+          }
+          function Expect($want) {
+            $said = & "$app\cutwillow-cli.exe" updates
+            if ($said -ne "Checking for new versions is $want.") { throw "Expected $want, but it says: $said" }
+          }
+          Expect 'on'      # the update above left the choice alone
+          $p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "Uninstalling failed: $($p.ExitCode)" }
+          for ($i = 0; (Test-Path "$app\Cutwillow.exe") -and $i -lt 30; $i++) { Start-Sleep 1 }
+          if (Test-Path "$app\Cutwillow.exe") { throw 'Uninstalling left the app behind' }
+          Remove-Item $settings -ErrorAction SilentlyContinue
+          Install '/MERGETASKS="!newversions"'
+          Expect 'off'
+          & "$app\cutwillow-cli.exe" updates on
+          Install ''
+          Expect 'on'      # updating keeps what the person chose in the app
+          $version = python -c "from cutwillow import VERSION; print(VERSION)"
+          foreach ($file in "$app\Cutwillow.exe", "$app\cutwillow-cli.exe", 'dist\Cutwillow-Setup.exe') {
+            $v = (Get-Item $file).VersionInfo
+            if ("$($v.ProductName)".Trim() -ne 'Cutwillow' -or "$($v.ProductVersion)".Trim() -ne $version) { throw "$file says $($v.ProductName) $($v.ProductVersion)" }
+          }
       - name: Keep the installer to try it
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v6

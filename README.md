@@ -37,7 +37,7 @@ Windows may say "Windows protected your PC", because the installer isn't signed 
 
 When you open Cutwillow, it asks GitHub for the newest version number. If there is a newer one, you see a message with **Download** and **Not now**. Nothing installs by itself: you open the file you downloaded, and your notes and versions stay as they are.
 
-The question has nothing in it about you or your videos. Like any website you visit, GitHub sees your internet address. You can turn this off under **Help**, and then Cutwillow doesn't go online at all unless you press a button that does. Versions before 0.5.1 don't have this message, so download the newest one once yourself.
+The question has nothing in it about you or your videos. Like any website you visit, GitHub sees your internet address. You can turn this off when you first install Cutwillow or under **Help**, and then Cutwillow doesn't go online at all unless you press a button that does. [PRIVACY.txt](PRIVACY.txt) has all of it on one page. Versions before 0.5.1 don't have this message, so download the newest one once yourself.
 
 ### Or run it from the code
 
