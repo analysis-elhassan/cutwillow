@@ -143,7 +143,7 @@ async function askChecks() {      // one question at a time, until every version
   } catch { /* asked again the next time something is drawn */ }
   checking = false;
 }
-const NOTE = "Cutwillow compared the picture and sound with the version before. It can miss very small changes, and it can't tell whether a change is good.";
+const NOTE = "Cutwillow compared the picture and sound with the version before. It can miss tiny or moving words, and it can't tell whether a change is good.";
 function finding(e) {      // the small line under a change: what the video says about it
   const say = (text, kind) => el("small", { className: "found " + kind, textContent: text, title: NOTE });
   if (e.extra) return say(e.untimed ? "Not listed with a time" : "Your assistant didn't mention it", "new");

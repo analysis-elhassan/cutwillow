@@ -638,6 +638,30 @@ class Check(Base):
         self.assertEqual([x["kind"] for x in self.states(a, loud)[1]], ["sound"])
         self.assertEqual(self.states(a, self.make("small.mp4", "-i", a, "-r", "24", "-s", "426x240", "-c:v", "mpeg4", "-q:v", "9")), ([], []))
 
+    def test_a_small_change_such_as_a_price_is_found(self):
+        def film(name, digit, size="960x540", place="300:200", more=(), background="testsrc2"):
+            """A moving picture with a red badge, and a white digit of 24 by 40 on it. The strokes are 6 wide."""
+            x, y = map(int, place.split(":"))
+            boxes = [f"drawbox={x}:{y}:120:80:red:fill"]
+            for strokes, when in digit:
+                for sx, sy, w, h in strokes:
+                    boxes.append(f"drawbox={x + 48 + sx}:{y + 20 + sy}:{w}:{h}:white:fill:enable='{when}'")
+            return self.make(name, "-f", "lavfi", "-i", f"{background}=s={size}:r=30", "-vf", ",".join(boxes + list(more)), "-c:v", "mpeg4", "-q:v", "4")
+        four = [(0, 0, 6, 20), (0, 18, 24, 6), (18, 0, 6, 40)]
+        nine = [*four, (0, 0, 24, 6), (0, 34, 24, 6)]
+        for shape in ("960x540", "540x960"):
+            old = film(f"old-{shape}.mp4", [(four, "1")], shape)
+            new = film(f"new-{shape}.mp4", [(four, "lt(t,5)"), (nine, "gte(t,5)")], shape)
+            with self.subTest(shape=shape):
+                extra = self.states(old, new)[1]
+                self.assertEqual([x["kind"] for x in extra], ["picture"])
+                self.assertLess(abs(extra[0]["start"] - 5) + abs(extra[0]["end"] - 8), 1)
+                self.assertEqual(self.states(old, new, "0:05-0:08 new price", "0:01-0:03 new price"), (["seen", "unseen"], []))
+                self.assertEqual(self.states(new, self.make(f"copy-{shape}.mp4", "-i", new, "-r", "24", "-vf", "scale=iw/2:-2", "-c:v", "mpeg4", "-q:v", "8")), ([], []))
+        # The price changes at the right moment in both, so taking out a second before it isn't another change.
+        cut = self.make("cut.mp4", "-i", new, "-vf", "select='not(between(t,2,2.98))',setpts=N/30/TB", "-c:v", "mpeg4", "-q:v", "4")
+        self.assertEqual(self.states(new, cut, "0:02 cut 1s: pause"), (["length"], []))
+
     def test_a_change_beside_a_missing_one_is_not_proof_of_it(self):
         a = self.make("a.mp4", "-f", "lavfi", "-i", "color=gray:s=320x180:r=24", "-c:v", "mpeg4")
 
