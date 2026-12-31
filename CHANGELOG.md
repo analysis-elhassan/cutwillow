@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1
+
+- Cutwillow tells you when a new version is out, with a Download button. Not now keeps it quiet for three days, and nothing installs by itself.
+- A new tour: arrows point at the real buttons, and the light glides from one step to the next.
+- Help is now a small menu with the tour, a check for a new version, and a switch to turn that check off.
+- After your third version, Cutwillow asks once whether you'd like to give it a star on GitHub.
+- The installer closes a copy of Cutwillow that is still running, so updating doesn't stop halfway.
+
 ## 0.5.0
 
 - Cutwillow now checks your assistant's list of changes against the video. Under each change it says whether a change was seen or heard there, and whether the length matches. It also points out what changed without being mentioned.

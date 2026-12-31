@@ -1,7 +1,7 @@
 """A small sample film with three versions, for the tour. It is made in the app's own folder, away from your videos."""
 import os, shutil, time
 from . import history, notes
-from .files import data_dir, read_json, write_json
+from .files import data_dir, settings, write_settings
 from .project import free_name
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample")
@@ -46,20 +46,9 @@ def ready():
     return os.path.join(home, "River film - rev 3.mp4")
 
 
-def _settings():
-    return os.path.join(data_dir(), "settings.json")
-
-
 def seen():
-    try:
-        return bool(read_json(_settings()).get("toured"))
-    except (OSError, ValueError, AttributeError):
-        return False
+    return bool(settings().get("toured"))
 
 
 def done():
-    try:
-        now = dict(read_json(_settings()))
-    except (OSError, ValueError, TypeError):
-        now = {}
-    write_json(_settings(), {**now, "toured": True})
+    write_settings(toured=True)

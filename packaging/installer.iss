@@ -21,7 +21,8 @@ OutputBaseFilename=Cutwillow-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=yes
+; The helper behind the window has no window of its own, so asking it politely isn't enough.
+CloseApplications=force
 [Tasks]
 Name: desktop; Description: "Add a desktop shortcut"
 Name: sendto; Description: "Add Cutwillow to the right-click ""Send to"" menu for videos"

@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as d:
         with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{s['port']}/api/talk?t={s['token']}", data=json.dumps({"sound": sound}).encode()), timeout=120) as r:
             said = json.load(r)["text"]
         assert "caption" in said.lower(), "the Talk button heard: " + said
-        for page, want in (("/", b"Cutwillow"), ("/app.js", b"compare"), ("/icon.svg", b"<svg"), ("/api/open", b'"current": 2')):
+        for page, want in (("/", b"Cutwillow"), ("/app.js", b"compare"), ("/icon.svg", b"<svg"), ("/api/update", b'"on": true'), ("/api/open", b'"current": 2')):
             q = urllib.parse.urlencode({"t": s["token"], "path": video})
             with urllib.request.urlopen(f"http://127.0.0.1:{s['port']}{page}?{q}", timeout=10) as r:
                 assert want in r.read(), page

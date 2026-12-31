@@ -1,13 +1,18 @@
 # Push a tag such as v0.3.0: this tests, builds the installer, and makes a DRAFT release for a person to publish.
+# A pull request that touches the packaging builds and tries the installer too, but releases nothing.
 name: Release
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", "cutwillow/__init__.py", ".github/workflows/release.yml"]
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -19,7 +24,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = python -c "from cutwillow import VERSION; print(VERSION)"
-          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME but the code says $version." }
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and "v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME but the code says $version." }
           python -m pip install pyinstaller==6.22.3
           python packaging/get_speech.py
           if ($LASTEXITCODE) { throw 'The speech tool could not be fetched' }
@@ -33,7 +38,34 @@ jobs:
           if ($LASTEXITCODE) { throw 'Inno Setup failed' }
           $hash = (Get-FileHash dist\Cutwillow-Setup.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  Cutwillow-Setup.exe" | Out-File -Encoding ascii dist\SHA256SUMS.txt
+      - name: Update a running older copy, the way a person would
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = "$env:LOCALAPPDATA\Programs\Cutwillow"
+          Invoke-WebRequest https://github.com/analysis-elhassan/cutwillow/releases/download/v0.5.0/Cutwillow-Setup.exe -OutFile old.exe
+          $p = Start-Process .\old.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "The older version didn't install: $($p.ExitCode)" }
+          $env:CUTWILLOW_NO_WINDOW = '1'
+          $running = Start-Process "$app\Cutwillow.exe" -PassThru
+          Start-Sleep 8
+          if ($running.HasExited) { throw 'The older version should be running' }
+          $p = Start-Process dist\Cutwillow-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=update.log' -Wait -PassThru
+          if ($p.ExitCode) { Get-Content update.log -Tail 60; throw "Updating failed: $($p.ExitCode)" }
+          $version = python -c "from cutwillow import VERSION; print(VERSION)"
+          $now = & "$app\cutwillow-cli.exe" --version
+          if ($now -ne "Cutwillow $version") { throw "After updating it says: $now" }
+          python packaging/check_app.py $app
+          if ($LASTEXITCODE) { throw 'The updated app failed its check' }
+      - name: Keep the installer to try it
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v6
+        with:
+          name: Cutwillow-Setup
+          path: dist/Cutwillow-Setup.exe
+          retention-days: 7
       - name: Draft release
+        if: github.ref_type == 'tag'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

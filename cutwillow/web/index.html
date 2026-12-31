@@ -18,12 +18,22 @@
   <div class="sp"></div>
   <div class="seg" id="mode" role="group" aria-label="View" hidden><button id="mWatch" aria-pressed="true">Watch</button><button id="mCompare" aria-pressed="false">Compare</button></div>
   <div class="sp"></div>
-  <span class="priv">Private, on this computer</span>
+  <span class="priv">Your videos stay on this computer</span>
+  <button id="newBtn" hidden>New version</button>
   <button class="gold" id="saveVersionBtn" hidden>Save as version</button>
   <button class="line" id="libraryBtn">Saved requests</button>
-  <button class="line" id="helpBtn" title="Shows you around, step by step">Help</button>
+  <button class="line" id="helpBtn" popovertarget="help">Help</button>
   <button class="line" id="focusBtn" aria-pressed="false" hidden>Hide panels (F)</button>
 </header>
+
+<div id="help" popover>
+  <button id="helpTour"><b>Show me around</b><small>A one-minute tour on a sample film</small></button>
+  <button id="helpNew"><b>Check for a new version</b><small>You have Cutwillow <span id="helpVersion"></span></small></button>
+  <button id="helpStar"><b>Star Cutwillow on GitHub</b><small>Helps other people find it</small></button>
+  <hr>
+  <label><input type="checkbox" id="updatesOn"> Tell me about new versions</label>
+  <p>When it opens, Cutwillow asks GitHub for the newest version. Nothing about your videos is sent, and nothing installs by itself.</p>
+</div>
 
 <div id="empty">
   <h2>Tell your assistant exactly what to fix in a video</h2>
@@ -33,7 +43,7 @@
     <li><b>Compare what comes back</b>Every version is kept with what you asked for, so you can always go back.</li>
   </ol>
   <button class="gold big" id="pickBtn">Open a video</button>
-  <p>Or drop a video anywhere in this window. Nothing leaves your computer.</p>
+  <p>Or drop a video anywhere in this window. Your videos stay on your computer.</p>
   <div id="recent"></div>
 </div>
 
@@ -90,14 +100,23 @@
 </main>
 <div id="toast" role="status" hidden></div>
 
+<section id="news" aria-labelledby="newsTitle" hidden>
+  <img src="icon.svg" alt="">
+  <h2 id="newsTitle" tabindex="-1"></h2>
+  <div id="newsText"></div>
+  <div class="acts" id="newsActs"></div>
+</section>
+
 <div id="tour" hidden>
   <div id="dim"></div>
-  <div id="spots"></div>
+  <div class="spot"></div><div class="spot"></div>
+  <svg id="point" aria-hidden="true"><path id="pointLine" pathLength="1"/><path id="pointTip"/></svg>
   <div id="tip" role="dialog" aria-modal="true" aria-labelledby="tipTitle" aria-describedby="tipText">
-    <p id="tipCount"></p>
+    <button id="tipSkip" aria-label="Close the tour" title="Close the tour (Esc)"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+    <img id="tipLogo" src="icon.svg" alt="">
     <h2 id="tipTitle"></h2>
     <div id="tipText"></div>
-    <div class="acts"><button class="gold" id="tipNext"></button><button class="line" id="tipBack">Back</button><div class="sp"></div><button id="tipSkip"></button></div>
+    <div id="tipActs"><div id="dots" role="img"></div><button id="tipBack">Back</button><button id="tipStay"></button><button class="gold" id="tipNext"><span id="tipNextText"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5L13.5 8 9 12.5"/></svg></button></div>
   </div>
 </div>
 
