@@ -145,4 +145,5 @@ def main():
                 for w in ("plain", "vad"): look(f"{lang} long {w}", path, x, parts, "auto", ways[w])
             put("t.wav", array.array("h", (int(random.gauss(0, 500)) for _ in range(RATE * 60))))
             for w in ("plain", "vad"): print("## nobody talks", w, (run(path, os.path.abspath("t.wav"), "auto", ways[w]) or [0]*4)[3])
-main()
+if __name__ == "__main__":
+    main()
