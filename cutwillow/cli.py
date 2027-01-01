@@ -25,7 +25,7 @@ In PowerShell, put & and a space in front of each command below.
    time, and every version can then be edited again. Keys and passwords are left out: tell the person what was.
 4. Compare your list with the video:  {cmd} check "<video's folder>" <key>
    It says where no change was found, and what changed without being listed. Look at those places. If the edit is
-   missing, make it and save again. It can miss very small changes, so tell the person what it found; don't argue it away.
+   missing, make it and save again. It can miss tiny or moving words, so tell the person what it found; don't argue it away.
 5. Tell the person which notes you did not fix, and why.
 
 Don't suggest or add music on your own. Leave the sound as it is unless the person asks for a change.

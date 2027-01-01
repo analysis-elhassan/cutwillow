@@ -96,7 +96,7 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 
 ### What the check can and can't tell
 
-It compares the picture and the loudness of the sound, four times a second, on your computer. So it can say that something changed at a moment, not whether the change is right or good. It can miss very small changes, and it doesn't check a change without a time. When two listed changes happen at the same time, it can't tell which of them it saw. A one-hour video takes a few minutes.
+It compares the picture and the loudness of the sound, four times a second, on your computer. So it can say that something changed at a moment, not whether the change is right or good. It finds another price or word in text that stands still, down to about a twentieth of the height of the picture, and often smaller. It can miss tiny words, a small change in something that moves or is on screen for only about a second, and a small change of color alone. It doesn't check a change without a time. When two listed changes happen at the same time, it can't tell which of them it saw. A one-hour video takes a few minutes.
 
 ## Where your things are
 
