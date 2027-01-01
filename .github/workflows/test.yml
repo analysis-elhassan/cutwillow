@@ -23,11 +23,14 @@ jobs:
         shell: bash
         run: |
           F=cutwillow/ffmpeg/ffmpeg.exe
-          $F -v error -f lavfi -i "testsrc2=s=1920x1080:r=30,noise=alls=6:allf=t" -t 10 -c:v libsvtav1 -crf 8 -preset 10 -pix_fmt yuv420p src.mkv
-          ls -l src.mkv
-          t() { n="$*"; s=$(date +%s%N); $F -v error -y -i src.mkv -pix_fmt yuv420p -c:v "$@" o.mp4 && e=$(( ($(date +%s%N)-s)/1000000 )) && echo "RESULT $n | ${e}ms | $(stat -c %s o.mp4) | $($F -hide_banner -i o.mp4 -i src.mkv -lavfi ssim -f null - 2>&1 | grep -o 'All:.*')" || echo "RESULT $n | FAILED"; }
-          for q in 70 85 95; do t h264_mf -rate_control quality -quality $q; done
-          t h264_mf -b:v 20M
-          t libopenh264 -rc_mode quality -qmin 10 -qmax 24
-          t libopenh264 -rc_mode off -b:v 20M
-          python -c "from cutwillow import silence; print('RESULT picks', silence._encoder('src.mkv'))"
+          $F -v error -i cutwillow/sample/3.mp4 -vf "scale=1920:1080:flags=lanczos" -t 10 -pix_fmt yuv420p -an -c:v h264_mf -b:v 40M clean.mp4
+          $F -v error -i clean.mp4 -vf "noise=alls=5:allf=t" -pix_fmt yuv420p -c:v h264_mf -b:v 40M grain.mp4
+          A="settb=AVTB,setpts=N/30/TB"
+          for src in clean grain; do
+            echo "RESULT source $src $(stat -c %s $src.mp4)"
+            t() { n="$*"; s=$(date +%s%N); $F -v error -y -i $src.mp4 -pix_fmt yuv420p -c:v "$@" o.mp4 && e=$(( ($(date +%s%N)-s)/1000000 )) && echo "RESULT $src $n | ${e}ms | $(stat -c %s o.mp4) | $($F -hide_banner -i o.mp4 -i $src.mp4 -lavfi "[0]$A[a];[1]$A[b];[a][b]ssim" -f null - 2>&1 | grep -o 'All:.*')" || echo "RESULT $n FAILED"; }
+            for q in 50 60 70 80 85; do t h264_mf -rate_control quality -quality $q; done
+            t h264_mf -b:v 16M
+            t libopenh264 -rc_mode quality -qmin 10 -qmax 24
+            t libopenh264 -rc_mode off -b:v 16M
+          done
