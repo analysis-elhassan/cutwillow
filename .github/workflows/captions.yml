@@ -1,0 +1,25 @@
+name: Captions experiment
+on:
+  push:
+    branches: [claude/captions]
+    paths: [experiments/**, .github/workflows/captions.yml]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {model: base-q5_1, langs: "en_us,es_419,fr_fr,de_de,pt_br,tr_tr,id_id,ar_eg,ur_pk,hi_in"}
+          - {model: small-q5_1, langs: "en_us,es_419,fr_fr,de_de,pt_br,tr_tr,id_id,ar_eg,ur_pk,hi_in"}
+          - {model: large-v3-turbo-q5_0, langs: "en_us,es_419,ar_eg"}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - run: python packaging/get_ffmpeg.py
+      - run: python packaging/get_speech.py
+      - run: python -u experiments/captions.py ${{ matrix.model }} ${{ matrix.langs }}
