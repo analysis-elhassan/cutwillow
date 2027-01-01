@@ -3,10 +3,10 @@ whisper.cpp and FFmpeg do the work on this computer.
 
 Whisper alone skips sentences and is often seconds early. So the sound is first divided at the pauses that Find silences
 finds, and every line starts where the talking starts. The result is kept as the next version; the video before it stays."""
-import array, collections, contextlib, json, os, re, subprocess, tempfile, threading, uuid, wave
+import array, collections, contextlib, hashlib, json, os, re, shutil, subprocess, tempfile, threading, urllib.request, uuid, wave
 from . import history, silence, talk
 from .check import LOW
-from .files import AppError, is_video, probe, tool
+from .files import AppError, data_dir, is_video, probe, tool
 from .silence import Job, Stopped
 
 RATE = talk.RATE
@@ -15,12 +15,85 @@ PIECE = 26.0          # seconds; Whisper listens to 30 at a time
 UNSURE = 0.5
 WIDE, TALL = 42, 26   # letters in one caption: a wide and a tall video
 LONGEST, SHORTEST = 6.0, 1.0      # seconds that one caption stays
-SIZES = {"small": 0.042, "medium": 0.054, "large": 0.070}      # of the shorter side of the picture
+SIZES = {"small": 0.058, "medium": 0.076, "large": 0.096}      # height of a line, of the shorter side of the picture. app.js has the same ones
+# A larger model that gets more words right, except in the languages where the one in the app already does well. Only fetched when the person asks.
+BETTER_FOR = [x for x in LANGUAGES if x not in ("en", "es")]
+BETTER = ("https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
+          190085487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb")
 ENDS = ".?!…؟۔।。？！"
 
 
 def ready():
     return talk.ready() and silence.ready()
+
+
+def better_path():
+    return os.path.join(data_dir(), "speech", "better.bin")
+
+
+def has_better():
+    """Its contents were checked when it arrived."""
+    with contextlib.suppress(OSError):
+        return os.path.getsize(better_path()) == BETTER[1]
+    return False
+
+
+class Better:
+    """The one download, asked for by the person. stage: None, downloading or failed."""
+    def __init__(self):
+        self.lock, self.stage, self.got, self.why, self.turn = threading.Lock(), None, 0, None, 0
+
+    def look(self):
+        return {"have": has_better(), "stage": self.stage, "got": self.got, "size": BETTER[1], "why": self.why}
+
+    def start(self):
+        with self.lock:
+            if self.stage != "downloading" and not has_better():
+                self.turn += 1
+                self.stage, self.got, self.why = "downloading", 0, None
+                threading.Thread(target=self._work, args=(self.turn,), daemon=True).start()
+        return self.look()
+
+    def stop(self):
+        with self.lock:
+            self.turn += 1
+            self.stage = None
+        return self.look()
+
+    def _work(self, turn):
+        part, stage, why = f"{better_path()}.{uuid.uuid4().hex[:8]}.part", None, None
+        try:
+            self._fetch(part, turn)
+        except AppError as e:
+            stage, why = "failed", str(e)
+        except (OSError, ValueError):
+            stage, why = "failed", "The download didn't work. Check your internet connection and try again."
+        with contextlib.suppress(OSError):
+            os.remove(part)
+        with self.lock:
+            if turn == self.turn:
+                self.stage, self.why = stage, why
+
+    def _fetch(self, part, turn):
+        address, size, sha = BETTER
+        os.makedirs(os.path.dirname(part), exist_ok=True)
+        if shutil.disk_usage(os.path.dirname(part)).free < size * 1.2:
+            raise AppError("There isn't enough free space on this disk for the download.")
+        h = hashlib.sha256()
+        with urllib.request.urlopen(urllib.request.Request(address, headers={"User-Agent": "Cutwillow"}), timeout=30) as r, open(part, "wb") as f:
+            got = 0
+            while chunk := r.read(1 << 18):
+                got += len(chunk)
+                if turn != self.turn or got > size:
+                    break
+                f.write(chunk)
+                h.update(chunk)
+                self.got = got
+        if turn != self.turn:
+            return
+        if got != size or h.hexdigest() != sha:
+            raise AppError("The download wasn't complete, or wasn't the file Cutwillow was tested with, so it wasn't kept.")
+        os.replace(part, better_path())
 
 
 # ---------- listening ----------
@@ -73,9 +146,9 @@ def _near(path):
         return path
 
 
-def _whisper(names, language, job, step):
+def _whisper(names, language, job, step, better=False):
     """Write down these sound files; each gets a .json file beside it."""
-    model, preset = talk.MODEL, "base"
+    model, preset = (better_path(), "small") if better else (talk.MODEL, "base")
     threads = str(min(8, max(2, (os.cpu_count() or 4) // 2)))
     # -dtw is how the time of each word is found; it doesn't work together with flash attention (-nfa turns that off)
     run = subprocess.Popen([talk.TOOL, "-m", _near(model), "-l", language, "-ojf", "-np", "-t", threads, "-dtw", preset, "-nfa", *[y for n in names for y in ("-f", _near(n))]],
@@ -213,9 +286,10 @@ def write_down(path, language="auto", job=None):
             os.remove(pieces[first][0] + ".json")
             if language not in LANGUAGES:
                 return {"language": None, "lines": [], "why": "Cutwillow isn't sure which language this is. Choose it above."}
+        better = language in BETTER_FOR and has_better()
         def step(n):
             job.part = min(0.97, n / len(pieces))
-        _whisper([n for n, _ in pieces], language, job, step)
+        _whisper([n for n, _ in pieces], language, job, step, better)
         words, missed = [], []
         for g, (name, at) in zip(groups, pieces):
             said = _place([[t, s + at, p] for t, s, p in _read(name + ".json")[1]], g)
@@ -224,7 +298,7 @@ def write_down(path, language="auto", job=None):
                 missed += [s for i, s in enumerate(g) if s[1] - s[0] >= 0.8 and not any(w[4] == i for w in said)]
         if missed:
             again = [sound(f"again{i}.wav", *s) for i, s in enumerate(missed)]
-            _whisper([n for n, _ in again], language, job, lambda n: None)
+            _whisper([n for n, _ in again], language, job, lambda n: None, better)
             for s, (name, at) in zip(missed, again):
                 words += _place([[t, a + at, p] for t, a, p in _read(name + ".json")[1]], [s])
     words.sort(key=lambda w: w[1])
@@ -357,7 +431,7 @@ class Desk:
 
     def _me(self, path, language):
         st = os.stat(path)
-        return os.path.normcase(path), st.st_size, st.st_mtime_ns, language
+        return os.path.normcase(path), st.st_size, st.st_mtime_ns, language, language not in ("en", "es") and has_better()      # asked again with the better words, it starts again
 
     def listen(self, path, language="auto"):
         """Start, or say how far it is. -> {state: working, part}, {state: done, language, lines} or {state: failed, why}"""

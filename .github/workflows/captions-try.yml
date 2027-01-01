@@ -1,0 +1,29 @@
+name: Captions, a try on Windows
+on:
+  push:
+    branches: [claude/project-thread-2ok34q]
+    paths: [experiments/**, .github/workflows/captions-try.yml]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: app, args: "en_us,es_419"}
+          - {name: app-others, args: "ar_eg,de_de"}
+          - {name: better, args: "ar_eg,ur_pk better"}
+          - {name: better-latin, args: "fr_fr,tr_tr better"}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - run: python packaging/get_ffmpeg.py
+      - run: python packaging/get_speech.py
+      - run: python -u experiments/real.py ${{ matrix.args }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: {name: "pictures-${{ matrix.name }}", path: "out/*.jpg", retention-days: 5}
