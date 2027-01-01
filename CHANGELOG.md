@@ -2,7 +2,7 @@
 
 ## 0.5.2
 
-- The check now sees small changes, such as a price that went from $49 to $99 or another word in a caption. Before, only larger ones were found. Earlier results are checked again.
+- The check now sees small changes, such as a different word in a title or caption. Before, only larger ones were found. Earlier results are checked again.
 - It can still miss tiny words, a small change in something that moves or is on screen for only about a second, and a small change of color alone. Checking a long video takes about a third longer.
 
 ## 0.5.1
