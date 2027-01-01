@@ -1,9 +1,12 @@
 # Changelog
 
-## Next version
+## 0.5.3
 
 - New: Find silences, under the new Tools button beside Play. It shows the long pauses in your video on a picture of the sound. Keep the ones you want, listen to the result, and save the shorter video as a new version. It's free and uses no AI, and the video you had stays as it was.
 - After such a cut, the next request tells your assistant which parts were taken out, so a new render doesn't bring the silences back.
+- Update now: from the next version on, one click downloads the new version, checks it, installs it and opens Cutwillow again. This time you still install it yourself.
+- A video folder you copied or moved to another disk no longer looks changed.
+- The message about a new version is smaller, in the app's own dark green. The steps after a download now also cover the warning that Microsoft Edge can show.
 
 ## 0.5.2
 

@@ -1287,7 +1287,7 @@ async function byHand() {
 /* Update now: the helper downloads and checks the new version, then this window waits while it is installed. */
 let fetching = false, leaving = false;
 const pause = ms => new Promise(r => setTimeout(r, ms));
-const unfinished = () => pendingAt !== null || talk ? "Finish your note first." : savingNote || touring() || document.querySelector("dialog[open]") || document.activeElement?.id === "why" ? "Finish what you're doing first." : "";
+const unfinished = () => pendingAt !== null || talk ? "Finish your note first." : savingNote || quiet || touring() || document.querySelector("dialog[open]") || document.activeElement?.id === "why" ? "Finish what you're doing first." : "";
 async function updateNow(n) {
   if (fetching) return;
   fetching = true;
