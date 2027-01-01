@@ -1147,7 +1147,7 @@ function tellNew(n, body) {
   { "Download": async () => {
       const { installer } = await keep({ get: "app" });
       if (!installer) return closeNews();
-      news("Your download has started", [el("ol", {}, el("li", { textContent: "Look for Cutwillow-Setup.exe in your browser's downloads." }), el("li", { textContent: "Close this window, then open that file." }), el("li", { textContent: "If Windows says it protected your PC, choose More info, then Run anyway." })), para("Your videos, notes and versions stay as they are.")], { "OK": closeNews });
+      news("Your download has started", [el("ol", {}, el("li", { textContent: "Look for Cutwillow-Setup.exe in your browser's downloads." }), el("li", { textContent: "If Edge says it isn't commonly downloaded, point at the file and choose the three dots (...), then Keep. If it asks again, choose Show more or the small arrow, then Keep anyway." }), el("li", { textContent: "Close this window, then open that file." }), el("li", { textContent: "If Windows says it protected your PC, choose More info, then Run anyway." })), para("Your videos, notes and versions stay as they are.")], { "OK": closeNews });
     },
     "What's new": () => keep({ get: "notes" }) },
   () => { closeNews(); return keep({ later: n }); });
