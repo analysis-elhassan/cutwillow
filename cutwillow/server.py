@@ -386,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"changed": setup.set_up(b["folder"], command(), remove=bool(b.get("remove")))})
         p = self.video(q)
         if path == "/api/silence/cut":
-            return self.reply(200, self.server.silences.start(p, b["cuts"], b.get("longer")))
+            return self.reply(200, self.server.silences.start(p, b["cuts"], b.get("longer"), b.get("into")))
         if path == "/api/silence/stop":
             return self.reply(200, self.server.silences.stop(p))
         if path == "/api/note/add":

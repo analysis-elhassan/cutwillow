@@ -277,6 +277,18 @@ def wishes(path):
     return undo, [(n, m["why"]) for n, m in said.items() if m["mark"] == "bad" and m["why"] and n != now]
 
 
+def keep_first(path, into=None):
+    """Before Cutwillow edits a video itself: the video as it is now becomes a version, when it isn't one yet. -> its history
+    into: the video it is the next version of; without it, one that was never saved starts a history of its own."""
+    h = lookup(path)
+    if h and h["current"]:
+        return h
+    key = h["key"] if h else into
+    home = key and project_folder(os.path.dirname(path), key)
+    save(path, video=key, new=not key, prompts=["The video as it was before a quick edit"] if key else (), summary="Before the quick edit" if key else "Original", made_by="You", project=None if home and os.path.isdir(home) else False)
+    return lookup(path)
+
+
 def taken_out(path):
     """Silences that Cutwillow cut since an assistant last made a version. -> [(version, the one before it, [[start, end]])]
     The project an assistant works from doesn't know about them, so a new render would bring them back."""

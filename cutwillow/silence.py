@@ -171,10 +171,6 @@ class Job:
         self.part, self.stop, self.state, self.why, self.video = 0.0, False, "working", None, None
 
 
-def _count(n):
-    return f"{n} silence{'' if n == 1 else 's'}"
-
-
 def _name(folder, past):
     """A new file name that no file and no earlier version has."""
     base, taken = os.path.splitext(past[-1]["file"])[0], {v["file"].lower() for v in past}
@@ -186,20 +182,20 @@ def _name(folder, past):
         n += 1
 
 
-def cut(path, cuts, longer=None, job=None):
-    """Cut these parts out of the newest version and keep the result as the next one. -> path of the new video"""
+def cut(path, cuts, longer=None, job=None, into=None):
+    """Cut these parts out of the newest version and keep the result as the next one. A video that isn't a version yet is
+    kept as one first. -> path of the new video"""
     job, path = job or Job(), os.path.abspath(path)
     folder, h = os.path.dirname(path), history.lookup(path)
-    if not h or not h["current"]:
-        raise AppError("Save this video as a version first, so you can always come back to it.")
-    if h["current"] != h["versions"][-1]["number"]:
+    if h and h["current"] and h["current"] != h["versions"][-1]["number"]:
         raise AppError(f"V{h['current']} isn't the newest version. Bring it back first.")
     info = probe(path)
     if not info.get("duration"):
         raise AppError("This video can't be read. MP4 files work best.")
     length = info["duration"]
     cuts = _clean(cuts, length, info.get("fps"))
-    history._room(folder, 2 * os.path.getsize(path), "the shorter video")
+    history._room(folder, (2 if h and h["current"] else 3) * os.path.getsize(path), "the shorter video")
+    h = history.keep_first(path, into)
     tmp = os.path.join(history._root(folder), f"cutting-{uuid.uuid4().hex[:12]}.mp4")      # not in the folder itself, where a half-written video would be noticed
     made, same = None, False
     try:
@@ -220,7 +216,7 @@ def cut(path, cuts, longer=None, job=None):
             gone += b - a
         home = history.project_folder(folder, h["key"])
         say = {0.5: "half a second", 1: "1 second", 2: "2 seconds"}.get(longer)
-        history.save(made, video=h["key"], prompts=["Cut the silences" + (f" longer than {say}" if say else "")], summary=f"{_count(len(cuts))} cut", made_by="Cutwillow, no AI used",
+        history.save(made, video=h["key"], prompts=["Cut the silences" + (f" longer than {say}" if say else "")], summary="Silences cut", made_by="Cutwillow, no AI used",
                      changes=[e["text"] for e in edits], project=None if home and os.path.isdir(home) else False,
                      extra={"tool": "silences", "cuts": [[round(a, 3), round(b, 3)] for a, b in cuts], "edits": edits})
         return made
@@ -275,7 +271,7 @@ class Desk:
         with self.lock:
             self.heard[me] = r
 
-    def start(self, path, cuts, longer):
+    def start(self, path, cuts, longer, into=None):
         if not is_video(path):
             raise AppError("That video can't be found.")
         me = os.path.normcase(path)
@@ -283,12 +279,12 @@ class Desk:
             if me in self.jobs and self.jobs[me].state == "working":
                 raise AppError("The silences in this video are already being cut.")
             job = self.jobs[me] = Job()
-        threading.Thread(target=self._cut, args=(job, path, cuts, longer), daemon=True).start()
+        threading.Thread(target=self._cut, args=(job, path, cuts, longer, into), daemon=True).start()
         return self.progress(path)
 
-    def _cut(self, job, path, cuts, longer):
+    def _cut(self, job, path, cuts, longer, into):
         try:
-            job.video = cut(path, cuts, longer, job)
+            job.video = cut(path, cuts, longer, job, into)
             job.state = "done"
         except Stopped:
             job.state = "stopped"
