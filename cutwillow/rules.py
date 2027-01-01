@@ -402,7 +402,7 @@ def says(r, x):
         return ("Your logo wasn't seen", f"From {where}") if at else ("Your logo is there", "")
     if r["kind"] == "ending":
         kinds = " and ".join(k for k in ("picture", "sound") if any(p.get("kind") == k for p in x["places"]))
-        return (f"The {kinds} of your ending changed", f"Compared with V{r['version']}, from {where}") if at else (f"Your ending is as in V{r['version']}", "")
+        return (f"The {kinds} of your ending changed", f"Compared with V{r['version']}, from {where}") if at else ("No change seen in your ending", f"Compared with V{r['version']}")
     return (f"Longer than {_long(r['seconds'])}", f"It lasts {clock(x['places'][0]['end'])}") if at else (f"Not longer than {_long(r['seconds'])}", "")
 
 

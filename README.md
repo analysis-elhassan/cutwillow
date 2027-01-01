@@ -84,7 +84,7 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 | `guide` | Explains the workflow to an assistant |
 | `notes "video.mp4"` | Lists open notes, their stills and what was drawn on them |
 | `save "new.mp4" --video <key> --prompt "..."` | Keeps a video as the next version |
-| `check "folder" <key>` | Compares the newest version with the one before: did the listed changes happen? |
+| `check "folder" <key>` | Compares the newest version with the one before, and holds it to your rules |
 | `save ... --made "..."` | Adds how it was made: assistant, model and settings |
 | `save ... --project "folder"` | Keeps the project files too (remembered next time) |
 | `log "folder"` | Lists versions, newest first |
@@ -93,6 +93,16 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 | `library` | Lists saved requests and templates; also `add`, `use` and `remove` |
 | `setup "folder"` | Teaches the assistants in a project to save versions |
 | `verify "folder"` | Checks that every saved copy is intact |
+
+### Your rules
+
+**My rules** keeps what must hold in every version of a video. Your assistant gets the rules with every request, and Cutwillow checks three kinds on your computer:
+
+- **My logo is always there.** Stop where the logo is easy to see and draw a box closely around it. Cutwillow looks for it in that place, four times a second. It can't tell when only a part of the logo is missing or when it is faded, and a logo that blends into the picture behind it counts as not seen. A logo that moves or changes shape can't be checked.
+- **Keep my ending.** The picture and sound of the last seconds are compared with the version you made the rule on. Something very small, or on screen for a moment, can be missed.
+- **Never longer than** a time you choose.
+
+Anything else you write goes to your assistant only. Under a broken rule, **It's fine here** accepts it for that version.
 
 ### Cutting silences
 

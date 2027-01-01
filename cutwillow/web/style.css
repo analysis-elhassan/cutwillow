@@ -325,7 +325,7 @@ fieldset { border:1px solid var(--line); border-radius:8px; font-size:14px; }
 #drop { position:fixed; inset:0; background:rgba(12,36,32,.88); border:4px dashed var(--leaf); display:none; align-items:center; justify-content:center; font:600 28px Georgia,serif; color:var(--leaf); z-index:10; pointer-events:none; }
 body.dragging #drop { display:flex; }
 
-@media (max-width:1240px) { .priv { display:none; } }
+@media (max-width:1340px) { .priv { display:none; } }
 @media (max-width:999px) {
   body { height:auto; min-height:100vh; }
   main, .focus main { display:block; }

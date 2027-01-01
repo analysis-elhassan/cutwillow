@@ -15,6 +15,7 @@ FRAME = W * H * 3
 CLEAR = 24            # how far apart two spots must be (of 255) to count as different
 SPOTS = 12            # how many color values must differ, of the 6,912 in a small picture
 FAINT = 2.5           # or this much on average over the whole picture, such as warmer colors
+AREA = 10             # how far the average color of an area (an eighth of the width) may be off when nothing may change
 LOUDER = 3.0          # decibels
 HZ = 12000
 QUIET = -55.0         # anything below this counts as silence
@@ -102,6 +103,15 @@ def _differs(new, old, j):
         return True
     lo, hi = _spread(bytes(map(min, *near)), min), _spread(bytes(map(max, *near)), max)
     return sum(x < a - CLEAR or x > b + CLEAR for x, a, b in zip(new, lo, hi)) >= SPOTS
+
+
+def _recolored(new, old, j):
+    """Stricter, for a part that must stay exactly the same: did the color of some areas change, such as a shirt that lost its blue?"""
+    def areas(x):
+        rows = [[sum(x[(y * W + k) * 3 + c:(y * W + k + 8) * 3:3]) for k in range(0, W, 8) for c in range(3)] for y in range(H)]
+        return [sum(n) / 48 for i in range(0, H, 6) for n in zip(*rows[i:i + 6])]
+    mine = areas(new)
+    return all(sum(abs(p - q) > AREA for p, q in zip(mine, areas(old[j + k]))) >= 3 for k in (0, -1, 1, -2, 2))
 
 
 def _tint(x, y=None):
@@ -305,7 +315,7 @@ def compare(older, newer, edits, part=None):
                     if alike is not None and abs(off - alike) * RATE > NEAR:
                         continue      # a small change is no reason to look for a cut far away
                     j = round((t + off) * RATE * FINE)
-                    if -FINE <= j < a.count + FINE and not _differs(new, a, j):
+                    if -FINE <= j < a.count + FINE and not _differs(new, a, j) and not (part and _recolored(new, a, j)):
                         if fine.differs(i, (t + off) * RATE):
                             alike = off if alike is None else alike
                             continue
