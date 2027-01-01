@@ -224,6 +224,46 @@ class History(Base):
                 history.versions(self.dir, bad)
 
 
+class CopiedFolder(Base):
+    """A copy of a folder has the same files with new dates."""
+    def copied(self, data):
+        history.save(self.video("Cut 1.mp4", data), new=True)
+        history.save(self.video("Cut 2.mp4", b"!" + data[1:]), ["brighter"], video="cut-1")
+        self.copy = self.dir + " copy"
+        shutil.copytree(self.dir, self.copy, copy_function=shutil.copyfile)
+        for n in ("Cut 1.mp4", "Cut 2.mp4"):
+            os.utime(os.path.join(self.copy, n), ns=(10**18, 10**18))
+        return os.path.join(self.copy, "Cut 2.mp4")
+
+    def test_it_does_not_look_changed_and_is_read_once(self):
+        w = self.copied(b"a" * 1000)
+        with mock.patch.object(history.hashlib, "sha256", wraps=history.hashlib.sha256) as read:
+            d = server.describe(w)["history"]
+            self.assertEqual((d["current"], [v["live"] for v in d["versions"]]), (2, [True, True]))
+            self.assertEqual(server.describe(w)["history"]["current"], 2)
+            self.assertEqual(read.call_count, 1)      # only the open video, and only the first time
+
+    def test_a_real_change_of_the_same_size_is_still_seen(self):
+        size = 3 << 20
+        w = self.copied(b"a" * size)
+        for at, whole in ((0, 0), (100_000, 1)):      # in a place that is compared first, and between those places
+            with open(w, "r+b") as f:
+                f.write(b"!" + b"a" * (size - 1))
+                f.seek(at)
+                f.write(b"X")
+            os.utime(w, ns=(10**18 + at, 10**18 + at))
+            with mock.patch.object(history.hashlib, "sha256", wraps=history.hashlib.sha256) as read:
+                self.assertIsNone(history.lookup(w)["current"])
+                self.assertEqual(read.call_count, whole)
+
+    def test_a_video_with_its_own_date_is_never_read(self):
+        v = self.video()
+        history.save(v, new=True)
+        with mock.patch.object(history, "_looks_same") as a, mock.patch.object(history, "_contents") as b:
+            self.assertEqual(server.describe(v)["history"]["current"], 1)
+        self.assertFalse(a.called or b.called)
+
+
 class ProjectBase(Base):
     """A small project: a script, footage in a subfolder, and the finished video."""
     def setUp(self):
