@@ -91,7 +91,7 @@ def describe(path):
             v["edits"] = history.edits(v)      # also for versions saved before places were kept
             v["thumb"] = os.path.isfile(history.thumb_path(folder, v["sha256"]))
             f = os.path.join(folder, v["file"])      # is that file still this version?
-            v["live"] = last[v["file"].lower()] == v["number"] and os.path.isfile(f) and history._unchanged(v, f)
+            v["live"] = last[v["file"].lower()] == v["number"] and os.path.isfile(f) and history._unchanged(v, f, sure=False)
         mine_history["notes"] = history.placed_notes(folder, past)
         mine_history["origin"] = history.origin(past)
     all_videos = history.videos(folder)
