@@ -5,6 +5,7 @@
   videos/<key>/forks/<id>.json     one file per separate video that was started from this one
   videos/<key>/marks.json          what the person thinks of each version: best, bad and why, changes to undo (its own and earlier ones)
   thumbs/<sha256>.jpg              a small picture of each version, made again when missing
+  videos/<key>/rules.json          what must hold in every version, and is checked there (see rules.py)
   videos/<key>/checks/0002.json    whether the video agrees with the list of changes; made again when missing
   videos/<key>/versions/0001.json  one file per version: what was asked, what changed, which object
 
@@ -724,6 +725,9 @@ def fork(folder, key, number, to=None, title=None, made_by=None):
     with contextlib.suppress(OSError):      # the new video knows where it came from even if this can't be written
         write_json(os.path.join(os.path.dirname(_versions_dir(folder, key)), "forks", f"{link}.json"),
                    {"id": link, "number": int(number), "title": title, "key": new_key, "path": _relative(os.path.dirname(path), folder), "saved": record["saved"]})
+    from . import rules
+    with contextlib.suppress(OSError, AppError):      # the new video is complete without them
+        rules.carry(folder, key, os.path.dirname(path), new_key)
     return path, new_key, record
 
 

@@ -1,6 +1,6 @@
 """Commands, mainly for an AI assistant that edits the video. With no command, the window opens."""
 import argparse, os, sys, time
-from . import APP_NAME, VERSION, check, history, library, notes, setup
+from . import APP_NAME, VERSION, check, history, library, notes, rules, setup
 from .files import AppError, clock, is_video
 
 GUIDE = """How to work on a video with {app}
@@ -11,7 +11,8 @@ In PowerShell, put & and a space in front of each command below.
    Each note has a time, an id and a still of that moment. Look at the still.
    If the person drew on it, the arrow, box or pen mark shows exactly what they mean.
    Notes from earlier versions that are still open are listed too, with the version they were written on.
-   The list can end with single changes to undo, with what failed before, and with silences that Cutwillow cut. Keep everything else exactly as it is.
+   The list can end with single changes to undo, with what failed before, with silences that Cutwillow cut, and with
+   the person's rules. Every version must follow the rules. Keep everything else exactly as it is.
 2. Make the edit and render to a NEW file in the same folder. Don't overwrite the old video.
 3. Keep it as the next version, one --change per thing you did and one --resolves per note you fixed:
      {cmd} save "<new video>" --video <key> --prompt "<the person's request, word for word>" \\
@@ -25,7 +26,8 @@ In PowerShell, put & and a space in front of each command below.
    time, and every version can then be edited again. Keys and passwords are left out: tell the person what was.
 4. Compare your list with the video:  {cmd} check "<video's folder>" <key>
    It says where no change was found, and what changed without being listed. Look at those places. If the edit is
-   missing, make it and save again. It can miss tiny or moving words, so tell the person what it found; don't argue it away.
+   missing, make it and save again. It also holds the version to the person's rules. If one is broken, put it right and save
+   again, unless the person asked for exactly that. It can miss tiny or moving words, so tell the person what it found; don't argue it away.
 5. Tell the person which notes you did not fix, and why.
 
 Don't suggest or add music on your own. Leave the sound as it is unless the person asks for a change.
@@ -168,6 +170,11 @@ def run(args):
         for n, older, cuts in history.taken_out(path):
             print(f"V{n} is V{older} with silences cut by Cutwillow. Work from this file, or cut these parts of V{older} again after rendering: "
                   + ", ".join(f"{clock(a)}-{clock(b)}" for a, b in cuts))
+        if h := history.lookup(path):
+            for r in rules.shown(os.path.dirname(path), h["key"])["rules"]:
+                print(f"Rule for every version: {r['ask']}")
+            for text in rules.broken(os.path.dirname(path), h["key"], h["current"]) if h["current"] else []:
+                print(f"V{h['current']} broke a rule, put it right: {text}")
         if not found:
             print("No open notes.")
     elif args.cmd == "save":
@@ -189,9 +196,16 @@ def run(args):
     elif args.cmd == "check":
         folder = os.path.abspath(args.folder)
         n = args.number or max((v["number"] for v in history.versions(folder, args.video)), default=1)
-        r = check.check(folder, args.video, n)
-        print(f"V{n} compared with V{r['against']}, picture and sound:")
-        print("\n".join(check.words(r, history.edits(history.version(folder, args.video, n)))) or "No differences found.")
+        held = check.possible(folder, args.video, n) or not rules.rules(folder, args.video)      # the first version has only the rules
+        if held:
+            r = check.check(folder, args.video, n)
+            print(f"V{n} compared with V{r['against']}, picture and sound:")
+            print("\n".join(check.words(r, history.edits(history.version(folder, args.video, n)))) or "No differences found.")
+        found = rules.told(folder, args.video, n, rules.check(folder, args.video, n))
+        if found:
+            print(f"The person's rules in V{n}:")
+        for x in found:
+            print({"kept": "no problem found", "broken": "ACCEPTED BY THE PERSON" if x["fine"] else "RULE BROKEN", "failed": "not checked"}[x["state"]] + f": {x['title']}" + (f". {x['small']}" if x["small"] else ""))
     elif args.cmd == "rescue":
         print(f"The replaced files are in {history.rescue(os.path.abspath(args.folder), args.video, args.number)}")
     elif args.cmd == "setup":
