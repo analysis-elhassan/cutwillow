@@ -32,10 +32,11 @@ def ready():
     return bool(tool("ffmpeg"))
 
 
-def _read(video, picture, sound, sharp, rate, size):
+def _read(video, picture, sound, sharp, rate, size, part=()):
     """Small pictures, sharper pictures and plain sound of a video, written into temporary files. Nothing but this
-    file may be opened."""
-    start = [tool("ffmpeg"), "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-i", os.path.abspath(video)]
+    file may be opened. part: (where to begin, how many seconds), or nothing for the whole video."""
+    first, lasting = (["-ss", f"{part[0]:.3f}"], ["-t", f"{part[1]:.3f}"]) if part else ([], [])
+    start = [tool("ffmpeg"), "-v", "error", "-nostdin", "-protocol_whitelist", "file", *first, *lasting, "-i", os.path.abspath(video)]
     # round=up takes the picture that is on screen at each moment; the default takes one a little later, at a slow rate much later
     see = ["-map", "0:V:0", "-vf", f"fps={rate}:round=up,scale={W}:{H}:flags=area,format=rgb24", "-f", "rawvideo", "-y", picture,
            # The last two bits are only noise, and take the most space.
@@ -236,10 +237,11 @@ def _belongs_beside(run, e, edits):
     return False
 
 
-def compare(older, newer, edits):
+def compare(older, newer, edits, part=None):
     """-> {changes: [{state, kind?, total?} per edit], extra: [{kind, start, end} or {kind: 'length', seconds}], more}
-    state: seen, unseen, length (the length agrees), off (it doesn't) or none (no time was given)."""
-    facts = [probe(x) for x in (older, newer)]
+    state: seen, unseen, length (the length agrees), off (it doesn't) or none (no time was given).
+    part: compare only some seconds, [where they begin in the older one, in the newer one, how many]. Times count from there."""
+    facts = [{**probe(x), **({"duration": part[2]} if part else {})} for x in (older, newer)]
     tall = (facts[1].get("height") or 0) > (facts[1].get("width") or 0)
     sharp = (270, SHARP) if tall else (SHARP, 270)
     size = sum((x.get("duration") or 0) * (r * FRAME + RATE * sharp[0] * sharp[1] / 4) for x, r in zip(facts, (RATE * FINE, RATE)))
@@ -250,12 +252,12 @@ def compare(older, newer, edits):
         names = [[os.path.join(d, f"{who}.{what}") for what in ("rgb", "pcm", "nut")] for who in ("old", "new")]
         failed = []
 
-        def work(video, to, rate):
+        def work(video, to, rate, since=0):
             try:
-                _read(video, *to, rate, sharp)
+                _read(video, *to, rate, sharp, (since, part[2]) if part else ())
             except AppError as e:
                 failed.append(e)
-        jobs = [threading.Thread(target=work, args=x) for x in ((older, names[0], RATE * FINE), (newer, names[1], RATE))]
+        jobs = [threading.Thread(target=work, args=x) for x in ((older, names[0], RATE * FINE, *(part or ())[:1]), (newer, names[1], RATE, *(part or ())[1:2]))]
         [t.start() for t in jobs]
         [t.join() for t in jobs]
         if failed:
