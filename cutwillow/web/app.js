@@ -242,6 +242,7 @@ addEventListener("drop", async e => {
 
 /* ---------- top bar ---------- */
 function renderTop() {
+  $("rulesBtn").hidden = false; $("rulesBtn").setAttribute("aria-pressed", !!ruling);
   const h = info.history, x = me();
   $("name").textContent = h ? h.title : info.name;
   $("nameBtn").title = info.path;
@@ -272,7 +273,7 @@ $("focusBtn").onclick = togglePanels;
 /* ---------- drawing the page ---------- */
 function render() {
   $("toolsBtn").hidden = !info.tools || !canWrite();
-  renderTop(); renderTree(); renderCompare(); renderStrip(); renderStory(); renderTray(); showInk(); askChecks();
+  renderTop(); renderTree(); renderCompare(); renderStrip(); renderStory(); renderTray(); showInk(); showPlaces(); askRules(); askChecks();
 }
 
 /* The tree: newest on top. The line of the newest version is the trunk; what was left behind when going back, and separate
@@ -362,6 +363,7 @@ function renderStrip() {
   const d = length(), list = changes(), placed = list.filter(e => e.start !== undefined).sort((p, q) => p.start - q.start), wide = $("lane").clientWidth || 600;
   const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600].find(s => d / s <= Math.max(3, wide / 70)) || 7200;
   $("ruler").replaceChildren(...Array.from({ length: d ? Math.ceil(d / step) : 0 }, (_, i) => { const m = el("i", { textContent: short(i * step) }); m.style.left = share(i * step) + "%"; return m; }));
+  drawRules();
   if (quiet) { drawSound(); return tick(); }
   const many = placed.filter(e => e.by.tool).length > 8;
   const ends = [], least = Math.min(1, (many ? 8 : 92) / wide) * d;      // wide enough to read a word or two
@@ -436,6 +438,7 @@ function renderStory() {
   const x = me(), h = info.history, list = changes(), notes = myNotes(), out = [];
   const head = t => out.push(el("h3", { textContent: t }));
   if (quiet) return $("story").replaceChildren(...silenceStory());
+  if (ruling) return $("story").replaceChildren(...rulesStory());
   if (cmp) {
     const o = ver(cmp.a), left = between(o, x).up, diff = x.duration && o.duration ? Math.round((x.duration - o.duration) * 10) / 10 : null;
     out.push(el("h2", { textContent: `V${o.number} to V${x.number}` }), el("p", { className: "meta", textContent: count(list.filter(e => !e.extra).length, "change") + (diff === null ? "" : diff ? `, ${count(Math.abs(diff), "second")} ${diff < 0 ? "shorter" : "longer"}` : ", same length") }));
@@ -444,7 +447,7 @@ function renderStory() {
   } else if (x) {
     out.push(el("h2", { textContent: `V${x.number}: ${x.summary}` }), el("p", { className: "meta", textContent: when(x.saved) + (x.madeBy ? `, by ${x.madeBy}` : ""), title: x.file }));
     if (x.kind === "fork") out.push(el("p", { className: "meta", textContent: `Started from ${x.from.title} V${x.from.number}. The original isn't affected by changes here.` }));
-    out.push(...verdict(x));
+    out.push(...verdict(x), ...ruleAnswers(x));
   } else {
     out.push(el("h2", { textContent: info.name }), el("p", { className: "meta", textContent: near() ? `This file changed since it was saved as V${near().number}.` : "Not saved as a version yet. Save it to keep a full copy in this folder, so you can always come back to it." }));
   }
@@ -488,23 +491,24 @@ const undone = () => cmp ? [] : changes().filter(e => e.undo);
 function message() {
   const open = openNotes(), h = info.history, x = me(), failed = all().filter(y => y.mark === "bad" && y.why && y !== x);
   return `Please make a new version of "${info.name}" in "${info.folder}"${x ? ` (V${x.number} of ${h.title})` : ""}.
-${open.length ? `Apply ${open.length === 1 ? "this open note" : `these ${open.length} open notes`}. Stills are in "${info.notesFolder}".\n` : ""}${open.map(n => `- ${fmt(n.at)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}${n.own ? "" : ` (written on V${n.version} at ${fmt(n.seconds)})`}${n.drawing ? " (I drew on the still to show where)" : ""}\n`).join("")}${undone().map(e => `- Undo only this change: ${e.text}\n`).join("")}Keep everything else exactly as it is.
-${(h?.takenOut || []).map(t => `V${t.number} is V${t.from} with silences cut by Cutwillow, and they must stay out. Work from this file, or cut these parts of V${t.from} again after rendering: ${t.cuts.map(([p, q]) => `${fmt(p)}-${fmt(q)}`).join(", ")}\n`).join("")}${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}
+${open.length ? `Apply ${open.length === 1 ? "this open note" : `these ${open.length} open notes`}. Stills are in "${info.notesFolder}".\n` : ""}${open.map(n => `- ${fmt(n.at)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}${n.own ? "" : ` (written on V${n.version} at ${fmt(n.seconds)})`}${n.drawing ? " (I drew on the still to show where)" : ""}\n`).join("")}${undone().map(e => `- Undo only this change: ${e.text}\n`).join("")}${brokenRules().map(r => `- Put this right, V${x.number} broke my rule: ${r.title}${r.small ? ` (${r.small.charAt(0).toLowerCase() + r.small.slice(1)})` : ""}\n`).join("")}Keep everything else exactly as it is.
+${(h?.takenOut || []).map(t => `V${t.number} is V${t.from} with silences cut by Cutwillow, and they must stay out. Work from this file, or cut these parts of V${t.from} again after rendering: ${t.cuts.map(([p, q]) => `${fmt(p)}-${fmt(q)}`).join(", ")}\n`).join("")}${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}${h?.rules?.length ? `\nMy rules, for every version:\n${h.rules.map(r => `- ${r.ask}\n`).join("")}` : ""}
 Render to a new file in the same folder and don't overwrite the original. Then keep it as a version with Cutwillow.
 Run this first for the exact commands (in PowerShell, put & in front): ${info.command} guide
 ${h ? `This video's history key is "${h.key}".` : "This video has no history yet, so save the original first with --new."}`;
 }
 function renderTray() {
-  const n = openNotes().length, u = undone().length, x = me();
+  const n = openNotes().length, u = undone().length, x = me(), k = brokenRules().length;
   $("compose").hidden = pendingAt === null; $("request").hidden = pendingAt !== null;
   if (quiet && pendingAt === null) return void $("request").replaceChildren(...silenceTray());
+  if (ruling && pendingAt === null) return void $("request").replaceChildren(...rulesTray());
   if (old) return void $("request").replaceChildren(el("p", { textContent: `V${x.number} is only in the history now. Bring it back to write notes on it or work from it.` }), el("button", { className: "gold wide", textContent: "Bring back V" + x.number, onclick: () => bringBack(x) }));
   if (cmp) return void $("request").replaceChildren(el("p", { textContent: `Press N to write a note on V${x.number} at this moment.` }));
   const next = el("b", { textContent: "Next: " });
-  if (!n && !u && !x) return void $("request").replaceChildren(el("p", {}, next, "save this video as a version, so you can always come back to it."), el("button", { className: "gold wide", textContent: "Save as version", onclick: () => $("saveVersionBtn").click() }));
-  if (!n && !u) return void $("request").replaceChildren(el("p", {}, next, "play the video. Where something looks wrong, press N and say what to change."));
+  if (!n && !u && !k && !x) return void $("request").replaceChildren(el("p", {}, next, "save this video as a version, so you can always come back to it."), el("button", { className: "gold wide", textContent: "Save as version", onclick: () => $("saveVersionBtn").click() }));
+  if (!n && !u && !k) return void $("request").replaceChildren(el("p", {}, next, "play the video. Where something looks wrong, press N and say what to change."));
   const opened = $("request").querySelector("details")?.open;
-  $("request").replaceChildren(el("p", {}, el("b", { textContent: [n && count(n, "open note"), u && `${count(u, "change")} to undo`].filter(Boolean).join(" and ") }), " will go into the next version. Paste the message into your assistant, such as Claude Code."),
+  $("request").replaceChildren(el("p", {}, el("b", { textContent: [n && count(n, "open note"), u && `${count(u, "change")} to undo`, k && `${count(k, "broken rule")} to put right`].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1") }), " will go into the next version. Paste the message into your assistant, such as Claude Code."),
     el("button", { className: "gold wide", textContent: "Copy request for your assistant", onclick: () => copy(message(), "Request copied. Paste it into your assistant (Ctrl+V).") }),
     el("details", { open: !!opened }, el("summary", { textContent: "See the message" }), el("pre", { textContent: message() })));
 }
@@ -515,6 +519,7 @@ async function copy(text, msg) {
 /* ---------- player ---------- */
 const PLAY = "M5 2.5v15l12-7.5z", PAUSE = "M5 3h4v14H5zM11 3h4v14h-4z";
 function tick() {
+  showPlaces();
   $("time").firstChild.textContent = fmt(v.currentTime); $("time").lastChild.textContent = " / " + fmt(v.duration);
   $("head").style.left = share(v.currentTime) + "%";
   for (const e of document.querySelectorAll("[data-a]")) e.classList.toggle("on", !e.classList.contains("cut") && !e.classList.contains("cutr") && v.currentTime >= +e.dataset.a - 0.02 && v.currentTime < Math.max(+e.dataset.b, +e.dataset.a + 0.4));
@@ -644,7 +649,7 @@ async function startNote() {
   if (old) return status(`V${old.number} is only in the history now. Bring it back to write notes on it.`);
   v.pause();
   sel = null;
-  if (quiet) { quiet = null; render(); }
+  if (quiet || ruling) { quiet = ruling = null; render(); }
   if (pendingAt === null) pendingAt = v.currentTime;
   else if (!shapes.length) pendingAt = v.currentTime;      // a drawing belongs to the frame it was made on
   $("noteAt").textContent = fmt(pendingAt);
@@ -652,7 +657,7 @@ async function startNote() {
   if (!tool) setTool(lastTool);
   $("noteText").focus({ preventScroll: true });
 }
-function cancelNote() { quiet = null; stopTalk(false); pendingAt = null; $("noteText").value = ""; shapes = []; setTool(null); if (info) renderTray(); }
+function cancelNote() { quiet = ruling = null; stopTalk(false); pendingAt = null; $("noteText").value = ""; shapes = []; setTool(null); if (info) renderTray(); }
 
 async function grabFrame() {
   if (!v.videoWidth) return null;
@@ -779,9 +784,10 @@ function paint(c, list) {
 }
 /* The drawing of the note being written, or of the note that was clicked, and only while its own frame is showing. */
 function showInk() {
-  const writing = pendingAt !== null, n = !writing && sel && info ? myNotes().find(n => n.id === sel && n.own && n.drawing) : null, at = writing ? pendingAt : n?.at;
-  const list = writing ? (live ? [...shapes, live] : shapes) : n?.drawing || [];
+  const marking = ruling?.add === "logo", writing = pendingAt !== null, n = !writing && sel && info ? myNotes().find(n => n.id === sel && n.own && n.drawing) : null, at = marking ? v.currentTime : writing ? pendingAt : n?.at;
+  const list = marking ? [live || ruling.box].filter(Boolean) : writing ? (live ? [...shapes, live] : shapes) : n?.drawing || [];
   ink.hidden = !v.videoWidth || !!cmp || at === undefined || !v.paused || Math.abs(v.currentTime - at) > 0.02 || !(tool || list.length);
+  if (marking && v.paused && v.videoWidth) ink.hidden = false;
   ink.classList.toggle("idle", !tool);
   $("tools").hidden = !writing;
   $("undo").disabled = !shapes.length;
@@ -824,6 +830,7 @@ ink.onpointerup = () => {
   if (!live) return;
   const xs = live.points.map(p => p[0]), ys = live.points.map(p => p[1]), done = live;
   live = null;
+  if (ruling) { if (Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 0.01) ruling.box = done; showInk(); return renderTray(); }
   if (Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 0.01) shapes.push(done);      // a plain click isn't a mark
   showInk(); $("noteText").focus();
 };
@@ -950,6 +957,146 @@ async function followCut(mine) {
     if (here) { mine.cutting = false; if (mine.heard) drawSilence(); else findSilences(); }
     return;
   }
+}
+
+/* ---------- rules: written once, sent with every request, and checked in every version ---------- */
+let ruling = null;      // while the panel is open: { add: null, "pick" or a kind, box, busy, seconds, text }
+const heldTo = new Map(), ruleId = y => info.folder + "\n" + info.history.key + "\n" + y.number + "\n" + (info.history.rules || []).map(r => [r.id, r.version]).join();
+const ruleAnswer = y => heldTo.get(ruleId(y));
+/* The answers, with "It's fine here" from what is saved now. */
+const answers = y => (ruleAnswer(y)?.rules || []).map(r => ({ ...r, fine: !!info.history.fine?.[y.number]?.includes(r.id) }));
+const brokenRules = () => !cmp && me() ? answers(me()).filter(r => r.state === "broken" && !r.fine) : [];
+const checkable = r => r.kind !== "tell";
+let askingRules = false;
+async function askRules() {
+  if (askingRules) return;
+  askingRules = true;
+  try {
+    for (;;) {
+      const y = info?.history && !cmp && me();
+      if (!y || !info.history.rules?.some(r => checkable(r) && r.version <= y.number)) break;
+      const id = ruleId(y), was = heldTo.get(id)?.state;
+      if (was && was !== "working") break;
+      const c = await call("api/rules/check", { path: info.path, key: info.history.key, n: y.number });
+      heldTo.set(id, c);
+      if (c.state !== was) { renderStrip(); renderStory(); renderTray(); showPlaces(); }
+      if (c.state === "working") await new Promise(r => setTimeout(r, 600));
+    }
+  } catch { /* asked again the next time something is drawn */ }
+  askingRules = false;
+}
+async function ruleAct(what, body) {
+  try { info = await act("api/rule/" + what, { key: info.history.key, ...body }); if (old) old = ver(old.number); return true; }
+  catch (e) { status(e.message); return false; }
+}
+function ruleCard(kind, sign, title, small, ...more) {
+  return el("div", { className: "rule " + kind }, el("span", { className: "sign" + (sign === "–" ? " none" : ""), textContent: sign, ariaHidden: "true" }), el("div", {}, el("b", { textContent: title }), small ? el("small", { textContent: small }) : null, ...more));
+}
+/* In a version's story: how it did. */
+function ruleAnswers(x) {
+  const mine = (info.history.rules || []).filter(r => checkable(r) && r.version <= x.number), c = ruleAnswer(x), head = text => el("h3", { textContent: text });
+  if (info.history.rulesDamaged) return [head("Your rules"), el("p", { className: "error", textContent: info.history.rulesDamaged })];
+  if (!mine.length) return [];
+  if (!c || c.state === "working") return [head("Your rules"), el("p", { className: "meta", role: "status", textContent: "Checking your rules in this version. A long video takes a few minutes." })];
+  if (c.state === "failed") return [head("Your rules"), el("p", { className: "meta", textContent: c.why })];
+  const list = answers(x), bad = list.filter(r => r.state === "broken" && !r.fine).length, order = r => r.state === "broken" && !r.fine ? 0 : 1;
+  return [head(bad ? `Your rules: ${bad} of ${list.length} broken` : "Your rules: no problem found"), ...list.sort((p, q) => order(p) - order(q)).map(r => {
+    if (r.state === "failed") return ruleCard("", "–", r.title, r.small);
+    if (r.state === "kept") return ruleCard("", "✓", r.title, r.small);
+    if (r.fine) return ruleCard("", "✓", r.title, "You said it's fine here.", el("div", { className: "acts" }, line("Undo", async () => { if (await ruleAct("fine", { id: r.id, number: x.number, on: false })) render(); })));
+    return ruleCard("broken", "!", r.title, r.small, el("div", { className: "acts" },
+      line("Show me", () => r.kind === "ending" && r.version !== x.number ? lookAt(x, r.version, r.places[0].start) : go(Math.min(r.places[0].start, Math.max(0, length() - 0.1)))),
+      line("It's fine here", async () => { if (await ruleAct("fine", { id: r.id, number: x.number })) render(); }, { title: "Only for this version" }),
+      r.kind === "ending" ? line("Keep this new ending", async () => { if (await ruleAct("ending", { id: r.id, number: x.number })) { render(); status(`From now on, your ending stays as it is in V${x.number}.`); } }) : null));
+  })];
+}
+function lookAt(x, before, at) {
+  cancelNote(); v.pause(); sel = null; flipped = false; old = null; cmp = { a: before, b: x.number };
+  render(); load(at + 0.02);
+  if (v.readyState) seek(at + 0.02);
+}
+/* On the strip, and on the picture itself. */
+function drawRules() {
+  const d = length(), list = quiet || ruling ? [] : brokenRules().flatMap(r => r.places.map(p => ({ ...p, r })));
+  $("laneR").hidden = $("labR").hidden = !list.length || !d;
+  $("laneR").replaceChildren(...(d ? list : []).map(({ start, end, r }) => {
+    const b = el("button", { className: "brk", textContent: { logo: "Logo not seen", ending: "Ending changed", length: "Too long" }[r.kind], title: `${r.title}, ${fmt(start)} to ${fmt(end)}`, onclick: () => go(start) });
+    b.style.left = `min(${share(start)}%, calc(100% - 12px))`; b.style.width = `max(12px, ${share(end) - share(start)}%)`;
+    return b;
+  }));
+}
+function showPlaces() {
+  const list = !info?.history || cmp || quiet || pendingAt !== null || ruling?.add ? []
+    : ruling ? info.history.rules.filter(r => r.kind === "logo").map(r => ({ r, text: "Always here" }))
+    : brokenRules().filter(r => r.kind === "logo" && r.places.some(p => v.currentTime >= p.start - 0.02 && v.currentTime < p.end)).map(r => ({ r: info.history.rules.find(y => y.id === r.id), bad: true, text: "Your logo should be here" })).filter(y => y.r);
+  const key = JSON.stringify(list.map(y => [y.r.id, y.text]));
+  if ($("places").dataset.now === key) return;
+  $("places").dataset.now = key;
+  $("places").replaceChildren(...list.map(({ r, bad, text }) => {
+    const [x, y, w, h] = r.box, b = el("div", { className: "place" + (bad ? " broken" : "") + (y < 0.12 ? " low" : "") + (x + w / 2 > 0.5 ? " right" : "") }, el("span", { textContent: text }));
+    Object.assign(b.style, { left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: h * 100 + "%" });
+    return b;
+  }));
+}
+
+const KINDS = [["logo", "My logo is always there", "Draw a box around it. Cutwillow looks for it in every version."], ["ending", "Keep my ending", "The last seconds must stay as they are now."],
+  ["length", "Never longer than…", "For a platform with a limit, for example."], ["tell", "Something else", "In your own words. Your assistant gets it, but Cutwillow can't check it."]];
+async function openRules() {
+  if (ruling) return closeRules();
+  if (pendingAt !== null && ($("noteText").value.trim() || shapes.length)) return status("Save or cancel your note first.");
+  if (cmp) await watch(me());
+  cancelNote(); v.pause(); sel = null;
+  ruling = { add: null };
+  render();
+}
+function closeRules() { setTool(null); ruling = null; render(); }
+function addRule(kind) {
+  ruling = { add: kind, seconds: kind === "ending" ? 3 : 30 };
+  v.pause(); setTool(kind === "logo" ? "box" : null); render();
+  $("story").querySelector(".ruleForm :is(input,textarea)")?.focus();
+}
+$("rulesBtn").onclick = openRules;
+function rulesStory() {
+  const h = info.history, list = h?.rules || [], title = t => el("h2", { textContent: t }), text = t => el("p", { className: "meta", textContent: t }), x = me();
+  if (ruling.add === "pick") return [title("Add a rule"), ...KINDS.map(([kind, name, small]) => el("button", { className: "kind", onclick: () => addRule(kind) }, el("b", { textContent: name }), el("small", { textContent: small })))];
+  if (ruling.add === "logo") return [title("My logo is always there"), text("Stop the video where your logo is easy to see. Then draw a box closely around it, on the picture."),
+    ruling.busy ? el("p", { className: "meta", role: "status", textContent: "Learning what your logo looks like…" }) : null].filter(Boolean);
+  const number = (label, most) => { const i = el("input", { type: "number", min: 1, max: most, step: 1, value: ruling.seconds, oninput: () => { ruling.seconds = i.value; } }); i.onkeydown = e => { if (e.key === "Enter") saveRule(); }; return el("label", { className: "ruleForm" }, label, i); };
+  if (ruling.add === "ending") return [title("Keep my ending"), text(`The picture and sound must stay as they are in V${x?.number}, also when something before them is cut.`), number("How many seconds at the end? (1 to 30)", 30)];
+  if (ruling.add === "length") return [title("Never longer than"), number("The longest the video may be, in seconds", 86400)];
+  if (ruling.add === "tell") {
+    const t = el("textarea", { rows: 3, maxLength: 300, value: ruling.text || "", placeholder: "Keep the mood calm", oninput: () => { ruling.text = t.value; } });
+    return [title("A rule in your own words"), text("Your assistant gets it with every request. Cutwillow can't check this one, so look for yourself."), el("label", { className: "ruleForm" }, "Your rule", t)];
+  }
+  const show = r => { const c = ruleCard("", checkable(r) ? "✓" : "–", r.title, r.small || (checkable(r) ? "" : "Cutwillow can't check this one. Look for yourself."));
+    c.append(el("button", { className: "x", textContent: "Remove", ariaLabel: `Remove the rule: ${r.title}`, onclick: async () => { if (confirm(`Remove the rule “${r.title}”?`) && await ruleAct("remove", { id: r.id })) render(); } })); return c; };
+  const mine = list.filter(checkable), told = list.filter(r => !checkable(r));
+  return [title("My rules"), text("Say it once. Your assistant gets your rules with every request, and Cutwillow checks what it can in every new version."),
+    h?.rulesDamaged ? el("p", { className: "error", textContent: h.rulesDamaged }) : null,
+    ...(mine.length ? [el("h3", { textContent: "Cutwillow checks these" }), ...mine.map(show)] : []),
+    ...(told.length ? [el("h3", { textContent: "Only your assistant gets these" }), ...told.map(show)] : [])].filter(Boolean);
+}
+function rulesTray() {
+  const gold = (textContent, onclick, disabled = false) => el("button", { className: "gold wide", textContent, onclick, disabled }), x = me();
+  if (!x) return [el("p", { textContent: "Save this video as a version first. Your rules then hold for every version after it." }), gold("Save as version", () => $("saveVersionBtn").click()), el("div", { className: "acts" }, line("Close", closeRules))];
+  if (!ruling.add) return [gold("Add a rule", () => addRule("pick")), el("div", { className: "acts" }, line("Done", closeRules))];
+  const back = el("div", { className: "acts" }, line("Cancel", () => { setTool(null); ruling = { add: null }; render(); }, { disabled: !!ruling.busy }));
+  if (ruling.add === "pick") return [back];
+  return [gold(ruling.add === "logo" && !ruling.box ? "Draw the box first" : "Save this rule", saveRule, !!ruling.busy || (ruling.add === "logo" && !ruling.box)), back];
+}
+async function saveRule() {
+  const mine = ruling, x = me(), { add: kind, seconds, text } = mine;
+  if (!x || mine.busy) return;
+  let box = null;
+  if (kind === "logo") { const [[x1, y1], [x2, y2]] = mine.box.points; box = [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)]; }
+  mine.busy = true;
+  if (kind === "logo") renderStory();
+  renderTray();
+  const ok = await ruleAct("add", { kind, number: x.number, seconds, text, box, at: v.currentTime });
+  mine.busy = false;
+  if (ruling !== mine) return ok && render();
+  if (ok) { setTool(null); ruling = { add: null }; status("Rule saved."); }
+  render();
 }
 
 /* ---------- saving, going back, branches ---------- */
@@ -1287,7 +1434,7 @@ async function byHand() {
 /* Update now: the helper downloads and checks the new version, then this window waits while it is installed. */
 let fetching = false, leaving = false;
 const pause = ms => new Promise(r => setTimeout(r, ms));
-const unfinished = () => pendingAt !== null || talk ? "Finish your note first." : savingNote || quiet || touring() || document.querySelector("dialog[open]") || document.activeElement?.id === "why" ? "Finish what you're doing first." : "";
+const unfinished = () => pendingAt !== null || talk ? "Finish your note first." : savingNote || quiet || ruling || touring() || document.querySelector("dialog[open]") || document.activeElement?.id === "why" ? "Finish what you're doing first." : "";
 async function updateNow(n) {
   if (fetching) return;
   fetching = true;
@@ -1376,6 +1523,7 @@ document.addEventListener("keydown", e => {
   if (k === "escape" && talk) { stopTalk(false); return $("noteText").focus(); }      // only the recording goes, not the note
   if (k === "escape" && pendingAt !== null) return cancelNote();
   if (k === "escape" && quiet) return closeSilence();
+  if (k === "escape" && ruling && !ruling.busy) return closeRules();
   if (e.target.type === "range" && k.startsWith("arrow")) return;      // the slider moves
   const does = { n: startNote, t: () => talk ? stopTalk() : startTalk(), d: () => draw(lastTool), f: togglePanels, x: flip, m: nextSound, " ": toggle, arrowleft: () => jump(-5), arrowright: () => jump(5),
     ",": () => step(-1), ".": () => step(1) }[k];
@@ -1394,7 +1542,7 @@ setInterval(async () => {
     if (JSON.stringify(d) === JSON.stringify(info)) return;
     const wasOld = old?.number;
     info = d;
-    if (d.stamp !== stamp) quiet = null;
+    if (d.stamp !== stamp) quiet = ruling = null;
     if (wasOld) old = ver(wasOld) || null;
     if (cmp && !(ver(cmp.a) && ver(cmp.b))) cmp = null;
     render();
