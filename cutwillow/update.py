@@ -197,14 +197,9 @@ def _run(setup):
     env = {k: x for k, x in os.environ.items() if not k.startswith("_PYI_")}      # or the new copy would think it is part of this one
     free(None)      # or the installer could load, and so hold on to, files it has to replace
     try:
-        p = subprocess.Popen([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", f"/LOG={os.path.join(data_dir(), 'update.log')}",
-                              f"/DIR={os.path.dirname(sys.executable)}", f"/REOPEN={sys.executable}"],
-                             cwd=data_dir(), env=env, stdin=subprocess.DEVNULL, creationflags=0x208)      # on its own, not tied to this program
-        try:
-            code = p.wait(1.5)
-        except subprocess.TimeoutExpired:
-            return
-        raise OSError(f"The installer stopped at once: {code}")
+        subprocess.Popen([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", f"/LOG={os.path.join(data_dir(), 'update.log')}",
+                          f"/DIR={os.path.dirname(sys.executable)}", f"/REOPEN={sys.executable}"],
+                         cwd=data_dir(), env=env, stdin=subprocess.DEVNULL, creationflags=0x208)      # on its own. Don't wait: within a second it closes this program
     except OSError:
         free(sys._MEIPASS)
         raise

@@ -1187,9 +1187,8 @@ async function restartNow(n) {
   $("updatingTitle").textContent = `Installing Cutwillow ${n}`; $("updating").showModal(); leaving = true;
   try { await keep({ now: "restart" }); }
   catch (e) {
-    leaving = false; $("updating").close();
-    const { stage } = await call("api/update/progress").catch(() => ({}));
-    return stage === "ready" ? readyNow(n, e.message) : updateFailed(e.message);
+    const d = await call("api/update/progress").catch(() => null);      // no answer at all: the installer already closed the helper
+    if (d) { leaving = false; $("updating").close(); return d.stage === "ready" ? readyNow(n, e.message) : updateFailed(e.message); }
   }
   let gone = false;
   for (const end = Date.now() + 300000; Date.now() < end; await pause(700)) {
