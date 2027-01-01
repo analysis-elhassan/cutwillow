@@ -96,7 +96,7 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 
 ### Cutting silences
 
-**Tools**, then **Find silences**, shows the pauses longer than half a second, one second or two. Untick the ones you want to keep, and play the result before you decide. Cutwillow then writes a new file and saves it as the next version; the video you had doesn't change. It needs no AI and works on your computer. The whole video is written again, so a long one takes a while, and only its first sound track is kept. A pause with other sound in it, such as loud traffic, isn't found.
+**Tools**, then **Find silences**, shows the pauses longer than half a second, one second or two. Untick the ones you want to keep, and play the result before you decide. Cutwillow then writes a new file and saves it as the next version; the video you had doesn't change. It needs no AI and works on your computer. The whole video is written again, so a one-hour video can take a quarter of an hour or more, and only its first sound track is kept. A pause with other sound in it, such as loud traffic, isn't found.
 
 ### What the check can and can't tell
 

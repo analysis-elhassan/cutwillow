@@ -17,7 +17,7 @@ SHORTEST = 0.5        # seconds; shorter pauses are part of talking
 WAVE = 1200           # bars in the picture of the sound
 LEAST_CUT = 0.1
 LONG = 20000          # letters; a command in Windows has room for 32,000
-ENCODERS = (("h264_mf", "-rate_control", "quality", "-quality", "85"),      # part of Windows
+ENCODERS = (("h264_mf", "-rate_control", "quality", "-quality", "80"),      # part of Windows
             ("libx264", "-crf", "18", "-preset", "veryfast"),               # not in the FFmpeg that comes with the app
             ("libopenh264", "-rc_mode", "quality", "-qmin", "10", "-qmax", "24"))
 
