@@ -102,7 +102,7 @@ def describe(path):
     all_videos = history.videos(folder)
     st = os.stat(path)
     return {"path": path, "sample": sample.inside(path), "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
-            "notes": mine, "notesDamaged": damaged, "history": mine_history, "stamp": f"{st.st_size}-{st.st_mtime_ns}",
+            "notes": mine, "notesDamaged": damaged, "history": mine_history, "sameAs": None if mine_history else history.same_as(path, all_videos), "stamp": f"{st.st_size}-{st.st_mtime_ns}",
             "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"]),
                            "open": history.open_notes(folder, h["versions"], len(h["versions"]))} for h in all_videos],
             "stored": history.stored_bytes(folder), "tools": silence.ready(), "command": command()}
@@ -403,6 +403,8 @@ class Handler(BaseHTTPRequestHandler):
             rules.fine(os.path.dirname(p), b["key"], b["id"], b["number"], bool(b.get("on", True)))
         elif path == "/api/rule/ending":
             rules.keep_ending(os.path.dirname(p), b["key"], b["id"], b["number"])
+        elif path == "/api/version/keep":
+            history.keep_first(p, b.get("into"))
         elif path == "/api/version/mark":
             history.mark(os.path.dirname(p), b["key"], b["number"], b.get("mark"), b.get("why"), b.get("undo") or [], b.get("earlier") or [])
         elif path == "/api/version/thumb":

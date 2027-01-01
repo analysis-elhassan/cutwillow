@@ -57,7 +57,7 @@ Checking changes needs [FFmpeg](https://ffmpeg.org/download.html). If you don't 
 
 The first time you open Cutwillow, a one-minute tour shows you these steps on a sample film. It is always there under **Help**.
 
-1. Open a video and press **Save as version**. That's V1.
+1. Open a video. It's your **Original (V1)**. Cutwillow keeps a copy by itself at your first edit, or when you copy a request.
 2. Pause where something is wrong, press **N**, write a note, and draw on the picture if it helps. Or press **T** and say it.
 3. Press **Copy request for your assistant** and paste it there.
 4. Your assistant renders a new file and saves it as V2, naming the notes it fixed. The window tells you when it's there.

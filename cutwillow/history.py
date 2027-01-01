@@ -387,6 +387,17 @@ def lookup(path):
     return best and best[1]
 
 
+def same_as(path, all_videos):
+    """For a video without a history: the newest saved version in this folder that holds exactly the same video, or None.
+    Only a file of the same size that agrees in a few places is read in full, and only once."""
+    folder, size = os.path.dirname(path), os.path.getsize(path)
+    for h in all_videos:
+        for v in reversed(h["versions"]):
+            if v["size"] == size and _looks_same(path, object_path(folder, v["sha256"]), size) and _contents(path) == v["sha256"]:
+                return {"key": h["key"], "title": h["title"], "number": v["number"], "name": v["file"], "video": newest_file(folder, h["key"])}
+    return None
+
+
 def _room(folder, size, what):
     free = shutil.disk_usage(folder).free
     if free < size + SPARE:
