@@ -1,7 +1,7 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, check, history, library, notes, project, sample, setup, talk, update
+from . import APP_NAME, VERSION, check, history, library, notes, project, sample, setup, silence, talk, update
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -94,13 +94,14 @@ def describe(path):
             v["live"] = last[v["file"].lower()] == v["number"] and os.path.isfile(f) and history._unchanged(v, f)
         mine_history["notes"] = history.placed_notes(folder, past)
         mine_history["origin"] = history.origin(past)
+        mine_history["takenOut"] = [{"number": n, "from": older, "cuts": cuts} for n, older, cuts in history.taken_out(path)]
     all_videos = history.videos(folder)
     st = os.stat(path)
     return {"path": path, "sample": sample.inside(path), "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
             "notes": mine, "notesDamaged": damaged, "history": mine_history, "stamp": f"{st.st_size}-{st.st_mtime_ns}",
             "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"]),
                            "open": history.open_notes(folder, h["versions"], len(h["versions"]))} for h in all_videos],
-            "stored": history.stored_bytes(folder), "command": command()}
+            "stored": history.stored_bytes(folder), "tools": silence.ready(), "command": command()}
 
 
 class App(ThreadingHTTPServer):
@@ -117,6 +118,7 @@ class App(ThreadingHTTPServer):
         self.busy_lock = threading.Lock()
         self.pick_lock = threading.Lock()
         self.checks = check.Queue()
+        self.silences = silence.Desk()
 
     @property
     def port(self):
@@ -273,6 +275,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, probe(self.video(q)))
         if path == "/api/check":
             return self.reply(200, self.server.checks.ask(os.path.dirname(self.video(q)), q["key"], int(q["n"])))
+        if path == "/api/silence":
+            return self.reply(200, self.server.silences.listen(self.video(q)))
+        if path == "/api/silence/cut":
+            return self.reply(200, self.server.silences.progress(self.video(q)))
         if path == "/media":
             return self.file(self.video(q))
         if path == "/version":
@@ -332,6 +338,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/setup":
             return self.reply(200, {"changed": setup.set_up(b["folder"], command(), remove=bool(b.get("remove")))})
         p = self.video(q)
+        if path == "/api/silence/cut":
+            return self.reply(200, self.server.silences.start(p, b["cuts"], b.get("longer")))
+        if path == "/api/silence/stop":
+            return self.reply(200, self.server.silences.stop(p))
         if path == "/api/note/add":
             notes.add(p, b.get("text"), b.get("seconds") or 0, b.get("frame"), b.get("duration"), b.get("drawing"))
         elif path == "/api/note/update":
@@ -400,7 +410,7 @@ def run(video=None, idle=180):
     threading.Thread(target=app.serve_forever, daemon=True).start()
     open_window(app.url(video))
     last = time.time()
-    while app.busy or time.time() - app.last_seen < app.patience(idle):      # the window checks in every few seconds
+    while app.busy or app.silences.busy or time.time() - app.last_seen < app.patience(idle):      # the window checks in every few seconds
         time.sleep(5)
         if time.time() - last > 30:      # the computer was asleep: give the window time to check in
             app.last_seen = time.time()

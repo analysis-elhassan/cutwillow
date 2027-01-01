@@ -11,7 +11,7 @@ In PowerShell, put & and a space in front of each command below.
    Each note has a time, an id and a still of that moment. Look at the still.
    If the person drew on it, the arrow, box or pen mark shows exactly what they mean.
    Notes from earlier versions that are still open are listed too, with the version they were written on.
-   The list can end with single changes to undo, and with what failed before. Keep everything else exactly as it is.
+   The list can end with single changes to undo, with what failed before, and with silences that Cutwillow cut. Keep everything else exactly as it is.
 2. Make the edit and render to a NEW file in the same folder. Don't overwrite the old video.
 3. Keep it as the next version, one --change per thing you did and one --resolves per note you fixed:
      {cmd} save "<new video>" --video <key> --prompt "<the person's request, word for word>" \\
@@ -163,6 +163,9 @@ def run(args):
             print(f"Undo only this change: {text}")
         for n, why in failed:
             print(f"Don't repeat what failed in V{n}: {why}")
+        for n, older, cuts in history.taken_out(path):
+            print(f"V{n} is V{older} with silences cut by Cutwillow. Work from this file, or cut these parts of V{older} again after rendering: "
+                  + ", ".join(f"{clock(a)}-{clock(b)}" for a, b in cuts))
         if not found:
             print("No open notes.")
     elif args.cmd == "save":
