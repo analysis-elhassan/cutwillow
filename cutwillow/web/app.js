@@ -403,9 +403,25 @@ function changeRow(e) {
   b.ariaLabel = `${b.textContent}: ${e.label}`;
   return el("div", { className: "cr" + (e.undo ? " off" : "") }, changeLine(e), b);
 }
+/* Changes from the versions this one was built on. The wish to undo one is kept with this version, so it ends with the next one. */
+function earlierChanges() {
+  const x = me();
+  if (!x || !canWrite()) return [];
+  const line = chain(x), has = (y, n, i) => y.earlier.some(([p, q]) => p === n && q === i);
+  return line.slice(1).filter(y => !y.tool).flatMap(y => y.edits.map((e, i) => {
+    const asked = line.slice(1).find(z => z === y ? z.undo.includes(i) : has(z, y.number, i));
+    return { ...e, by: y, i, undo: has(x, y.number, i), asked: asked?.number, ...(e.start === undefined ? {} : { start: moveTime(y, x, e.start), end: moveTime(y, x, e.end) }) };
+  }));
+}
+function earlierRow(e) {
+  const x = me(), b = el("button", { className: "u", textContent: e.undo ? "Keep it" : "Undo", title: e.undo ? "" : "Asks your assistant to undo only this change and keep what came after it",
+    onclick: () => setMark(x, { earlier: e.undo ? x.earlier.filter(([n, i]) => n !== e.by.number || i !== e.i) : [...x.earlier, [e.by.number, e.i]] }) });
+  b.ariaLabel = `${b.textContent}: ${e.label}, from V${e.by.number}`;
+  return el("div", { className: "cr" + (e.undo ? " off" : "") }, changeLine(e), b);
+}
 /* What you think of a version: the best so far, or what didn't work and why. Clicking again takes it back. */
 async function setMark(x, change) {
-  try { info = await act("api/version/mark", { key: info.history.key, number: x.number, mark: x.mark, why: x.why, undo: x.undo, ...change }); if (old) old = ver(old.number); render(); return true; }
+  try { info = await act("api/version/mark", { key: info.history.key, number: x.number, mark: x.mark, why: x.why, undo: x.undo, earlier: x.earlier, ...change }); if (old) old = ver(old.number); render(); return true; }
   catch (e) { status("Couldn't save: " + e.message); return false; }
 }
 function verdict(x) {
@@ -415,7 +431,8 @@ function verdict(x) {
   return [el("div", { className: "acts verdict" }, one("best", "Best so far"), one("bad", "Didn't work"), x !== all().at(-1) || !x.live ? line("Bring it back", () => bringBack(x)) : null), why];
 }
 function changeLine(e) {
-  const fix = fixedNote(e), extra = [finding(e), fix ? el("small", { textContent: "Fixes your note: " + fix.text }) : null, cmp ? el("small", { textContent: "Changed in V" + e.by.number }) : null];
+  const fix = fixedNote(e), extra = [finding(e), fix ? el("small", { textContent: "Fixes your note: " + fix.text }) : null, cmp || e.by !== me() ? el("small", { textContent: "Changed in V" + e.by.number }) : null,
+    e.asked ? el("small", { textContent: `You asked to undo this on V${e.asked}` }) : null];
   if (e.start === undefined) return el("div", { className: "row still" }, el("time", { textContent: "–", title: "No time given" }), el("span", {}, capital(e.label), e.extra ? null : el("small", { textContent: "No time given" }), ...extra.filter(Boolean)));
   const b = el("button", { className: "row" + (e.shift < 0 ? " cutr" : ""), onclick: () => go(e.start) }, el("time", { textContent: short(e.start) }), el("span", {}, capital(e.label), ...extra.filter(Boolean)));
   b.dataset.a = e.start; b.dataset.b = e.end;
@@ -455,6 +472,8 @@ function renderStory() {
   const busy = (cmp ? between(ver(cmp.a), x).down : x ? [x] : []).map(y => checks.get(checkId(y))), more = busy.reduce((s, c) => s + (c?.more || 0), 0);
   if (!cmp && x?.tool && list.length > 8) out.push(el("h3", { textContent: "What changed" }), el("details", {}, el("summary", { textContent: `See all ${list.length} cuts` }), ...list.map(changeRow)));
   else if (list.length) { head("What changed"); out.push(...list.filter(e => e.start === undefined).map(changeRow), ...list.filter(e => e.start !== undefined).sort((p, q) => p.start - q.start).map(changeRow)); }
+  const before = earlierChanges();
+  if (before.length) out.push(el("details", { id: "earlier", open: $("earlier")?.open || before.some(e => e.undo) }, el("summary", { textContent: `Changes from earlier versions (${before.length})` }), ...before.map(earlierRow)));
   if (busy.some(c => c?.state === "working")) out.push(el("p", { className: "meta", role: "status", textContent: "Checking this list against the video. A long video takes a few minutes; you can keep working." }));
   else if (busy.some(c => c?.state === "failed")) out.push(el("p", { className: "meta", textContent: busy.find(c => c?.state === "failed").why }));
   if (more) out.push(el("p", { className: "meta", textContent: `And ${more} more places that weren't mentioned.` }));
@@ -484,11 +503,11 @@ function renderStory() {
 }
 
 /* ---------- the request for the assistant ---------- */
-const undone = () => cmp ? [] : changes().filter(e => e.undo);
+const undone = () => cmp ? [] : [...changes(), ...earlierChanges()].filter(e => e.undo);
 function message() {
   const open = openNotes(), h = info.history, x = me(), failed = all().filter(y => y.mark === "bad" && y.why && y !== x);
   return `Please make a new version of "${info.name}" in "${info.folder}"${x ? ` (V${x.number} of ${h.title})` : ""}.
-${open.length ? `Apply ${open.length === 1 ? "this open note" : `these ${open.length} open notes`}. Stills are in "${info.notesFolder}".\n` : ""}${open.map(n => `- ${fmt(n.at)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}${n.own ? "" : ` (written on V${n.version} at ${fmt(n.seconds)})`}${n.drawing ? " (I drew on the still to show where)" : ""}\n`).join("")}${undone().map(e => `- Undo only this change: ${e.text}\n`).join("")}Keep everything else exactly as it is.
+${open.length ? `Apply ${open.length === 1 ? "this open note" : `these ${open.length} open notes`}. Stills are in "${info.notesFolder}".\n` : ""}${open.map(n => `- ${fmt(n.at)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}${n.own ? "" : ` (written on V${n.version} at ${fmt(n.seconds)})`}${n.drawing ? " (I drew on the still to show where)" : ""}\n`).join("")}${undone().map(e => `- Undo only this change: ${e.text}${e.by === x ? "" : ` (from V${e.by.number}, with the time it had there)`}\n`).join("")}${undone().length ? "Keep every other edit, also later ones, and move them with the video. Captions must stay on their words, and a part that comes back needs captions too if the rest has them.\n" : ""}Keep everything else exactly as it is.
 ${(h?.takenOut || []).map(t => `V${t.number} is V${t.from} with silences cut by Cutwillow, and they must stay out. Work from this file, or cut these parts of V${t.from} again after rendering: ${t.cuts.map(([p, q]) => `${fmt(p)}-${fmt(q)}`).join(", ")}\n`).join("")}${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}
 Render to a new file in the same folder and don't overwrite the original. Then keep it as a version with Cutwillow.
 Run this first for the exact commands (in PowerShell, put & in front): ${info.command} guide
@@ -505,6 +524,7 @@ function renderTray() {
   if (!n && !u) return void $("request").replaceChildren(el("p", {}, next, "play the video. Where something looks wrong, press N and say what to change."));
   const opened = $("request").querySelector("details")?.open;
   $("request").replaceChildren(el("p", {}, el("b", { textContent: [n && count(n, "open note"), u && `${count(u, "change")} to undo`].filter(Boolean).join(" and ") }), " will go into the next version. Paste the message into your assistant, such as Claude Code."),
+    ...x && x !== all().at(-1) ? [el("p", { className: "meta", textContent: `This starts from V${x.number}. Changes made after it won't be included. To keep them, open V${all().at(-1).number} and ask there.` })] : [],
     el("button", { className: "gold wide", textContent: "Copy request for your assistant", onclick: () => copy(message(), "Request copied. Paste it into your assistant (Ctrl+V).") }),
     el("details", { open: !!opened }, el("summary", { textContent: "See the message" }), el("pre", { textContent: message() })));
 }
