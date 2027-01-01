@@ -196,19 +196,18 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.5 inherit; font-
 
 /* a new version, or the star */
 #newBtn { border-color:var(--mark); color:var(--mark); font-weight:600; }
-#news { position:fixed; top:64px; right:16px; z-index:9; width:min(370px,calc(100vw - 32px)); max-height:calc(100vh - 80px); overflow:auto; background:var(--text); color:#0c2420; border-radius:16px; padding:18px 20px; box-shadow:0 18px 50px rgba(0,0,0,.55); animation:arrive .4s cubic-bezier(.2,.9,.3,1.1); }
-#news > img { width:38px; height:38px; border-radius:10px; float:left; margin-right:12px; }
-#news h2 { margin:0 0 8px; font-size:18px; line-height:1.3; min-height:38px; display:flex; align-items:center; }
-#news p { margin:0 0 6px; }
-#news ul, #news ol { margin:0 0 8px; padding-left:20px; font-size:14.5px; line-height:1.45; }
+#news { position:fixed; top:58px; right:12px; z-index:9; width:min(316px,calc(100vw - 24px)); max-height:calc(100vh - 74px); overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; box-shadow:0 12px 32px rgba(0,0,0,.45); animation:arrive .4s cubic-bezier(.2,.9,.3,1.1); }
+#news h2 { margin:0 32px 4px 0; font-size:16px; line-height:1.4; }
+#news p, #news ol { margin:0; font-size:14px; line-height:1.45; color:var(--soft); overflow-wrap:anywhere; }
+#news ol { margin-bottom:8px; padding-left:20px; }
 #news li { margin:4px 0; }
-#news .link { padding:0; min-height:28px; text-decoration:underline; }
-#news .acts button { min-height:42px; padding:6px 18px; font-size:15px; }
-#news .gold, #tip .gold { background:#1b5a45; color:#fff; }
-#news .gold:hover, #tip .gold:hover { background:#24704f; }
-#news .line { border-color:#8fa79c; }
-#news button:not(.gold):hover { background:#d5dfc6; }
-#news :focus-visible { outline-color:#1b5a45; }
+#news .acts { margin-top:14px; gap:8px; }
+#news .acts button { min-height:36px; padding:5px 16px; }
+#news .quiet { color:var(--soft); }
+#newsShut { position:absolute; top:9px; right:9px; width:32px; height:32px; min-height:0; padding:9px; color:var(--soft); }
+#newsShut svg { display:block; width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; }
+#tip .gold { background:#1b5a45; color:#fff; }
+#tip .gold:hover { background:#24704f; }
 @keyframes arrive { from { opacity:0; transform:translateY(-14px) scale(.97); } }
 
 /* the tour */

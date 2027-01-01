@@ -1115,9 +1115,11 @@ let updates = null;      // the choices the helper keeps: { on, version, ask, st
 const keep = body => call("api/update", {}, body);
 function closeNews() { $("news").hidden = true; }
 /* A small card in the corner. It waits for an answer and never gets in the way of the video. */
-function news(title, text, acts) {
+/* shut: what the X does. Without it there is no X. */
+function news(title, text, acts, shut) {
   $("newsTitle").textContent = title; $("newsText").replaceChildren(...text);
-  $("newsActs").replaceChildren(...Object.entries(acts).map(([name, run], i) => el("button", { className: i ? "line" : "gold", textContent: name, onclick: () => Promise.resolve(run()).catch(e => status(e.message)) })));
+  $("newsActs").replaceChildren(...Object.entries(acts).map(([name, run], i) => el("button", { className: i ? "quiet" : "gold", textContent: name, onclick: () => Promise.resolve(run()).catch(e => status(e.message)) })));
+  $("newsShut").hidden = !shut; $("newsShut").onclick = () => Promise.resolve(shut()).catch(e => status(e.message));
   $("news").hidden = false;
 }
 /* The newest release on GitHub: a plain question, with nothing in it about the person, their videos or this copy. */
@@ -1138,18 +1140,17 @@ async function checkNew(asked) {
   $("newBtn").hidden = false; $("newBtn").onclick = () => tellNew(n, d.body);
   if (asked || !rest && !touring()) tellNew(n, d.body);
 }
+/* One line about it: the first sentence of the first point in the release notes. The rest is behind "What's new". */
 function tellNew(n, body) {
-  const points = String(body || "").split("\n").filter(x => /^[-*] /.test(x)).slice(0, 3).map(x => x.slice(2).replace(/[`*]/g, "").trim().replace(/^(.+?[.!?])\s.*$/, "$1"));
-  news("A new version of Cutwillow is ready", [
-    para(`Version ${n}. You have ${updates.version}.`),
-    points.length ? el("ul", {}, ...points.map(x => el("li", { textContent: x }))) : "",
-    el("button", { className: "link", textContent: "See everything new", onclick: () => keep({ get: "notes" }).catch(e => status(e.message)) })],
+  const point = String(body || "").split("\n").find(x => /^[-*] /.test(x))?.slice(2).replace(/[`*]/g, "").trim().replace(/^(.+?[.!?])\s.*$/, "$1");
+  news(`Cutwillow ${n} is ready`, [para(point || `You have ${updates.version}.`)],
   { "Download": async () => {
       const { installer } = await keep({ get: "app" });
       if (!installer) return closeNews();
-      news("Your download has started", [el("ol", {}, el("li", { textContent: "Look for Cutwillow-Setup.exe in your browser's downloads." }), el("li", { textContent: "Close this window, then open that file." }), el("li", { textContent: "If Windows says it protected your PC, choose More info, then Run anyway." })), para("Your videos, notes and versions stay as they are.")], { "OK": closeNews });
+      news("Your download has started", [el("ol", {}, el("li", { textContent: "Look for Cutwillow-Setup.exe in your browser's downloads." }), el("li", { textContent: "If Edge says it isn't commonly downloaded, point at the file and choose the three dots (...), then Keep. If it asks again, choose Show more or the small arrow, then Keep anyway." }), el("li", { textContent: "Close this window, then open that file." }), el("li", { textContent: "If Windows says it protected your PC, choose More info, then Run anyway." })), para("Your videos, notes and versions stay as they are.")], { "OK": closeNews });
     },
-    "Not now": () => { closeNews(); return keep({ later: n }); } });
+    "What's new": () => keep({ get: "notes" }) },
+  () => { closeNews(); return keep({ later: n }); });
 }
 /* Once ever, after a third version of the person's own video, and only while nothing is going on. */
 let lastTouch = performance.now();
