@@ -1,5 +1,11 @@
 # Changelog
 
+## Next version
+
+- Undo now also works on changes from earlier versions: open your newest version and look under Changes from earlier versions. What you did after that change, such as adding captions, stays.
+- A request to undo something now tells your assistant to keep captions on their words, also when a trimmed part comes back.
+- When you ask for changes on an older version, Cutwillow says that what came after it won't be included.
+
 ## 0.5.3
 
 - New: Find silences, under the new Tools button beside Play. It shows the long pauses in your video on a picture of the sound. Keep the ones you want, listen to the result, and save the shorter video as a new version. It's free and uses no AI, and the video you had stays as it was.

@@ -163,6 +163,8 @@ def run(args):
         undo, failed = history.wishes(path)
         for text in undo:
             print(f"Undo only this change: {text}")
+        if undo:
+            print("Keep every other edit, also later ones, and move them with the video. Captions must stay on their words, and a part that comes back needs captions too if the rest has them.")
         for n, why in failed:
             print(f"Don't repeat what failed in V{n}: {why}")
         for n, older, cuts in history.taken_out(path):

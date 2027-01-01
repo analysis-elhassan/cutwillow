@@ -7,7 +7,7 @@ import array, collections, contextlib, math, mmap, operator, os, shutil, subproc
 from . import history
 from .files import AppError, lock, probe, read_json, tool, write_json
 
-FORMAT = 3            # raise it when the comparing changes, so old results are made again
+FORMAT = 4            # raise it when the comparing changes, so old results are made again
 RATE = 4              # looks per second at the new video
 FINE = 3              # times as many at the older one, so a moment can be found between two looks
 W, H = 64, 36         # size of the small pictures
@@ -239,7 +239,7 @@ def _belongs_beside(run, e, edits):
 
 def compare(older, newer, edits, part=None):
     """-> {changes: [{state, kind?, total?} per edit], extra: [{kind, start, end} or {kind: 'length', seconds}], more}
-    state: seen, unseen, length (the length agrees), off (it doesn't) or none (no time was given).
+    state: seen, unseen, added (it lies inside a part that is new, so there is nothing to compare it with), length (the length agrees), off (it doesn't) or none (no time was given).
     part: compare only some seconds, [where they begin in the older one, in the newer one, how many]. Times count from there."""
     facts = [{**probe(x), **({"duration": part[2]} if part else {})} for x in (older, newer)]
     tall = (facts[1].get("height") or 0) > (facts[1].get("width") or 0)
@@ -331,6 +331,9 @@ def compare(older, newer, edits, part=None):
             if e.get("shift"):
                 changes.append({"state": "off" if missing else "length", "total": round(total, 1)})
                 continue
+            if any(p["shift"] > 0 and start >= p["start"] - 0.25 and end <= p["start"] + p["shift"] + 0.25 for p in placed):
+                changes.append({"state": "added"})
+                continue
             pad = EDGE if end - start < 1 else 0.25
             mine = [(k, r) for k, runs in (("picture", see), ("sound", hear)) for r in runs
                     if r[0] / RATE < end + pad and r[1] / RATE > start - pad and not _belongs_beside(r, e, edits)]
@@ -411,7 +414,7 @@ def check(folder, key, number):
 def words(result, edits):
     """The result as lines of text, for an assistant."""
     from .files import clock
-    say = {"seen": "change found", "unseen": "NO CHANGE FOUND", "length": "length agrees", "off": "LENGTH DOESN'T AGREE", "none": "not checked, no time given"}
+    say = {"seen": "change found", "unseen": "NO CHANGE FOUND", "length": "length agrees", "off": "LENGTH DOESN'T AGREE", "none": "not checked, no time given", "added": "not checked, it is in a part that was added"}
     out = [f"{say[c['state']]}: {e['text']}" for c, e in zip(result["changes"], edits)]
     for x in result["extra"]:
         if x["kind"] == "length":

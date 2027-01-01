@@ -87,7 +87,7 @@ def describe(path):
         last = {v["file"].lower(): v["number"] for v in past}
         said = history.marks(folder, mine_history["key"])
         for v in past:
-            v.update(said.get(v["number"]) or {"mark": None, "why": "", "undo": []})
+            v.update(said.get(v["number"]) or {"mark": None, "why": "", "undo": [], "earlier": []})
             v["edits"] = history.edits(v)      # also for versions saved before places were kept
             v["thumb"] = os.path.isfile(history.thumb_path(folder, v["sha256"]))
             f = os.path.join(folder, v["file"])      # is that file still this version?
@@ -404,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/rule/ending":
             rules.keep_ending(os.path.dirname(p), b["key"], b["id"], b["number"])
         elif path == "/api/version/mark":
-            history.mark(os.path.dirname(p), b["key"], b["number"], b.get("mark"), b.get("why"), b.get("undo") or [])
+            history.mark(os.path.dirname(p), b["key"], b["number"], b.get("mark"), b.get("why"), b.get("undo") or [], b.get("earlier") or [])
         elif path == "/api/version/thumb":
             folder, data = os.path.dirname(p), base64.b64decode(b["frame"])
             if not data.startswith(b"\xff\xd8") or len(data) > 200_000:

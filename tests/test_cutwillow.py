@@ -163,6 +163,20 @@ class History(Base):
         os.remove(a)
         self.assertEqual({n["id"] for n in history.carried(c)}, {two, three})
 
+    def test_undo_a_change_from_an_earlier_version(self):
+        for i, change in enumerate([[], ["0:00 cut 3s: first sentence"], ["0:00-0:13 captions"]]):
+            last = self.video(f"Cut {i}.mp4", b"%d" % i)
+            history.save(last, ["x"], changes=change, video="cut" if i else None, new=not i, title="Cut" if not i else None)
+        history.mark(self.dir, "cut", 3, earlier=[[2, 0], [2, 0], [2, 5], [3, 0], [9, 0], "x", [2]])
+        self.assertEqual(history.marks(self.dir, "cut"), {3: {"mark": None, "why": "", "undo": [], "earlier": [[2, 0]]}})
+        self.assertEqual(history.wishes(last)[0], ["0:00 cut 3s: first sentence (from V2, with the time it had there)"])
+        new = self.video("Cut 3.mp4", b"3")
+        history.save(new, ["x"], changes=["0:00 added 3s: first sentence"], video="cut")
+        self.assertEqual(history.wishes(new)[0], [])      # done: it isn't asked again
+        back, _ = history.restore(self.dir, "cut", 1)
+        history.mark(self.dir, "cut", 5, earlier=[[2, 0]])      # V2 is no longer part of this one
+        self.assertEqual(history.wishes(back)[0], [])
+
     def test_marks_and_undo_requests(self):
         a = self.video("Cut.mp4")
         history.save(a)
@@ -171,7 +185,7 @@ class History(Base):
         history.mark(self.dir, "cut", 1, "best")
         history.mark(self.dir, "cut", 1, "bad", "too  slow")
         history.mark(self.dir, "cut", 2, "best", "ignored", [1, 1, 9, "x"])
-        self.assertEqual(history.marks(self.dir, "cut"), {1: {"mark": "bad", "why": "too slow", "undo": []}, 2: {"mark": "best", "why": "", "undo": [1]}})
+        self.assertEqual(history.marks(self.dir, "cut"), {1: {"mark": "bad", "why": "too slow", "undo": [], "earlier": []}, 2: {"mark": "best", "why": "", "undo": [1], "earlier": []}})
         self.assertEqual(history.wishes(b), (["0:02 warmer"], [(1, "too slow")]))
         self.assertEqual(history.versions(self.dir, "cut")[1]["made"], "Some assistant, title 138")
         history.mark(self.dir, "cut", 1, "best")      # only one version is the best
