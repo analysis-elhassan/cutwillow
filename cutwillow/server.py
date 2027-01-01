@@ -1,7 +1,7 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, check, history, library, notes, project, sample, setup, talk, update
+from . import APP_NAME, VERSION, check, history, library, notes, project, sample, setup, silence, talk, update
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -91,16 +91,17 @@ def describe(path):
             v["edits"] = history.edits(v)      # also for versions saved before places were kept
             v["thumb"] = os.path.isfile(history.thumb_path(folder, v["sha256"]))
             f = os.path.join(folder, v["file"])      # is that file still this version?
-            v["live"] = last[v["file"].lower()] == v["number"] and os.path.isfile(f) and history._unchanged(v, f)
+            v["live"] = last[v["file"].lower()] == v["number"] and os.path.isfile(f) and history._unchanged(v, f, sure=False)
         mine_history["notes"] = history.placed_notes(folder, past)
         mine_history["origin"] = history.origin(past)
+        mine_history["takenOut"] = [{"number": n, "from": older, "cuts": cuts} for n, older, cuts in history.taken_out(path)]
     all_videos = history.videos(folder)
     st = os.stat(path)
     return {"path": path, "sample": sample.inside(path), "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
             "notes": mine, "notesDamaged": damaged, "history": mine_history, "stamp": f"{st.st_size}-{st.st_mtime_ns}",
             "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"]),
                            "open": history.open_notes(folder, h["versions"], len(h["versions"]))} for h in all_videos],
-            "stored": history.stored_bytes(folder), "command": command()}
+            "stored": history.stored_bytes(folder), "tools": silence.ready(), "command": command()}
 
 
 class App(ThreadingHTTPServer):
@@ -117,6 +118,12 @@ class App(ThreadingHTTPServer):
         self.busy_lock = threading.Lock()
         self.pick_lock = threading.Lock()
         self.checks = check.Queue()
+        self.posts = 0      # notes, versions and recordings being saved right now
+        self.updater = update.Updater()
+        self.updated = None      # after an update: {"to": version, "done": whether it is this one}. The window is told once
+        self.closing = threading.Event()      # the installer is taking over
+        self.stop = threading.Event()
+        self.silences = silence.Desk()
 
     @property
     def port(self):
@@ -129,6 +136,26 @@ class App(ThreadingHTTPServer):
             if time.time() - seen > sleeping:
                 self.windows.pop(w, None)
         return sleeping if self.windows else 10 if self.updating else idle
+
+    def hand_over(self, window):
+        """Let the installer replace this copy, unless that would interrupt something."""
+        with self.busy_lock:
+            if self.closing.is_set():
+                raise AppError("The update has already started.")
+            silences = getattr(self, "silences", None)      # a video being written
+            if self.posts > 1 or self.pick_lock.locked() or getattr(silences, "busy", False):      # 1 is this request
+                raise AppError("Cutwillow is still busy. Wait for it to finish.")
+            self.patience()      # forgets windows that are long gone
+            if set(self.windows) - {window}:
+                raise AppError("Another Cutwillow window is open. Finish what you're doing there and close it.")
+            if update.commands_running():
+                raise AppError("Your assistant is using Cutwillow. Wait for it to finish.")
+            self.closing.set()
+        try:
+            self.updater.install(self.port, self.token)
+        except AppError:
+            self.closing.clear()
+            raise
 
     def url(self, video=None):
         q = {"t": self.token, **({"video": video} if video else {})}
@@ -193,8 +220,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"ok": True})
         if w := q.get("w"):
             app.windows[w[:40]] = time.time()
+        posting = self.command == "POST"
         with app.busy_lock:
+            if posting and app.closing.is_set():
+                return self.reply(400, {"error": "Cutwillow is updating. It opens again in a moment."})
             app.busy += 1
+            app.posts += posting
         try:
             run(u.path, q)
         except (ConnectionError, TimeoutError):
@@ -209,6 +240,7 @@ class Handler(BaseHTTPRequestHandler):
             app.last_seen = max(app.last_seen, time.time())
             with app.busy_lock:
                 app.busy -= 1
+                app.posts -= posting
 
     def do_GET(self):
         self.handle_request_safely(self.get)
@@ -238,7 +270,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/tour":
             return self.reply(200, {"seen": sample.seen()})
         if path == "/api/update":
-            return self.reply(200, update.state())
+            told, self.server.updated = self.server.updated, None
+            return self.reply(200, {**update.state(), "updated": told})
+        if path == "/api/update/progress":
+            return self.reply(200, self.server.updater.look())
         if path == "/api/talk":
             return self.reply(200, {"ready": talk.ready()})
         if path == "/api/recent":
@@ -273,6 +308,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, probe(self.video(q)))
         if path == "/api/check":
             return self.reply(200, self.server.checks.ask(os.path.dirname(self.video(q)), q["key"], int(q["n"])))
+        if path == "/api/silence":
+            return self.reply(200, self.server.silences.listen(self.video(q)))
+        if path == "/api/silence/cut":
+            return self.reply(200, self.server.silences.progress(self.video(q)))
         if path == "/media":
             return self.file(self.video(q))
         if path == "/version":
@@ -322,6 +361,13 @@ class Handler(BaseHTTPRequestHandler):
                 update.later(b["later"])
             elif "star" in b:
                 update.star(go=bool(b["star"]))
+            elif b.get("now") == "restart":
+                self.server.hand_over(q.get("w", "")[:40])
+                self.reply(200, {"closing": True})
+                self.server.stop.set()
+                return
+            elif "now" in b:
+                return self.reply(200, self.server.updater.start() if b["now"] == "start" else self.server.updater.stop())
             elif "get" in b:
                 got = update.fetch(notes=b["get"] == "notes")
                 self.server.updating = self.server.updating or got["installer"]
@@ -332,6 +378,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/setup":
             return self.reply(200, {"changed": setup.set_up(b["folder"], command(), remove=bool(b.get("remove")))})
         p = self.video(q)
+        if path == "/api/silence/cut":
+            return self.reply(200, self.server.silences.start(p, b["cuts"], b.get("longer")))
+        if path == "/api/silence/stop":
+            return self.reply(200, self.server.silences.stop(p))
         if path == "/api/note/add":
             notes.add(p, b.get("text"), b.get("seconds") or 0, b.get("frame"), b.get("duration"), b.get("drawing"))
         elif path == "/api/note/update":
@@ -388,7 +438,8 @@ def run(video=None, idle=180):
     session = os.path.join(data_dir(), "session.json")
     if url := running(session):
         return open_window(url + ("&" + urllib.parse.urlencode({"video": video}) if video else ""))
-    for port in PORTS:
+    back = update.resume()      # just updated: the window is waiting at the address the older copy had
+    for port in ([back["port"]] if back else []) + list(PORTS):
         try:
             app = App(port)
             break
@@ -396,12 +447,24 @@ def run(video=None, idle=180):
             continue
     else:
         app = App(0)
+    waiting = bool(back) and app.port == back["port"]
+    if back:
+        app.updated = {"to": back["to"], "done": back["done"]}
+        later = threading.Timer(60, update.clean)      # the installer needs a moment to let go of its own file
+        later.daemon = True
+        later.start()
+    if waiting:
+        app.token = back["token"]
     write_atomic(session, json.dumps({"port": app.port, "token": app.token}))
     threading.Thread(target=app.serve_forever, daemon=True).start()
-    open_window(app.url(video))
+    end = time.time() + 15
+    while waiting and not app.windows and time.time() < end:
+        time.sleep(0.2)
+    if not waiting or not app.windows:
+        open_window(app.url(video))
     last = time.time()
-    while app.busy or time.time() - app.last_seen < app.patience(idle):      # the window checks in every few seconds
-        time.sleep(5)
+    while not app.stop.is_set() and (app.busy or app.silences.busy or time.time() - app.last_seen < app.patience(idle)):      # the window checks in every few seconds
+        app.stop.wait(5)
         if time.time() - last > 30:      # the computer was asleep: give the window time to check in
             app.last_seen = time.time()
         last = time.time()

@@ -23,7 +23,7 @@ A willow can grow a whole new tree from one cutting. Your video can grow from an
 
 <p align="center"><img src="assets/screenshot.jpg" alt="The Cutwillow window: versions as a tree on the left, the video with its changes and notes in the middle, and what was asked on the right" width="860"></p>
 
-Cutwillow doesn't cut video itself. Your assistant makes the edit; Cutwillow carries your feedback and remembers the results.
+Your assistant makes the creative edits; Cutwillow carries your feedback and remembers the results. The one thing it cuts itself is long silences, when you ask for it.
 
 > **Early release.** It has been tested on Windows 11 with short clips and a real seven-minute video, and on Linux with a made-up one-hour video. 4K hasn't been tested. Keep your own copy of anything you can't lose.
 
@@ -35,7 +35,7 @@ Windows may say "Windows protected your PC", because the installer isn't signed 
 
 ### New versions
 
-When you open Cutwillow, it asks GitHub for the newest version number. If there is a newer one, you see a message with **Download** and **Not now**. Nothing installs by itself: you open the file you downloaded, and your notes and versions stay as they are.
+When you open Cutwillow, it asks GitHub for the newest version number. If there is a newer one, you see a message with **Update now** and **What's new**, and an X to close it for now. Nothing is downloaded or installed until you press **Update now**. Then Cutwillow downloads the new version, checks that it is exactly the file published here, installs it and opens again. If that doesn't work, you can download it in your browser instead, and your notes and versions stay as they are.
 
 The question has nothing in it about you or your videos. Like any website you visit, GitHub sees your internet address. You can turn this off under **Help**, and then Cutwillow doesn't go online at all unless you press a button that does. Versions before 0.5.1 don't have this message, so download the newest one once yourself.
 
@@ -93,6 +93,10 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 | `library` | Lists saved requests and templates; also `add`, `use` and `remove` |
 | `setup "folder"` | Teaches the assistants in a project to save versions |
 | `verify "folder"` | Checks that every saved copy is intact |
+
+### Cutting silences
+
+**Tools**, then **Find silences**, shows the pauses longer than half a second, one second or two. Untick the ones you want to keep, and play the result before you decide. Cutwillow then writes a new file and saves it as the next version; the video you had doesn't change. It needs no AI and works on your computer. The whole video is written again, so a one-hour video can take a quarter of an hour or more, and only its first sound track is kept. A pause with other sound in it, such as loud traffic, isn't found.
 
 ### What the check can and can't tell
 

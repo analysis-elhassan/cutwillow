@@ -1,8 +1,8 @@
 """Run: python -m unittest discover -s tests   (the tests that compare videos need ffmpeg)"""
-import base64, contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cutwillow import check, cli, files, history, library, notes, project, server, setup, talk, update
+from cutwillow import check, cli, files, history, library, notes, project, server, setup, silence, talk, update
 from cutwillow.files import AppError
 
 
@@ -222,6 +222,46 @@ class History(Base):
         for bad in ("../x", "a/b", "..", "", "A"):
             with self.assertRaises(files.AppError):
                 history.versions(self.dir, bad)
+
+
+class CopiedFolder(Base):
+    """A copy of a folder has the same files with new dates."""
+    def copied(self, data):
+        history.save(self.video("Cut 1.mp4", data), new=True)
+        history.save(self.video("Cut 2.mp4", b"!" + data[1:]), ["brighter"], video="cut-1")
+        self.copy = self.dir + " copy"
+        shutil.copytree(self.dir, self.copy, copy_function=shutil.copyfile)
+        for n in ("Cut 1.mp4", "Cut 2.mp4"):
+            os.utime(os.path.join(self.copy, n), ns=(10**18, 10**18))
+        return os.path.join(self.copy, "Cut 2.mp4")
+
+    def test_it_does_not_look_changed_and_is_read_once(self):
+        w = self.copied(b"a" * 1000)
+        with mock.patch.object(history.hashlib, "sha256", wraps=history.hashlib.sha256) as read:
+            d = server.describe(w)["history"]
+            self.assertEqual((d["current"], [v["live"] for v in d["versions"]]), (2, [True, True]))
+            self.assertEqual(server.describe(w)["history"]["current"], 2)
+            self.assertEqual(read.call_count, 1)      # only the open video, and only the first time
+
+    def test_a_real_change_of_the_same_size_is_still_seen(self):
+        size = 3 << 20
+        w = self.copied(b"a" * size)
+        for at, whole in ((0, 0), (100_000, 1)):      # in a place that is compared first, and between those places
+            with open(w, "r+b") as f:
+                f.write(b"!" + b"a" * (size - 1))
+                f.seek(at)
+                f.write(b"X")
+            os.utime(w, ns=(10**18 + at, 10**18 + at))
+            with mock.patch.object(history.hashlib, "sha256", wraps=history.hashlib.sha256) as read:
+                self.assertIsNone(history.lookup(w)["current"])
+                self.assertEqual(read.call_count, whole)
+
+    def test_a_video_with_its_own_date_is_never_read(self):
+        v = self.video()
+        history.save(v, new=True)
+        with mock.patch.object(history, "_looks_same") as a, mock.patch.object(history, "_contents") as b:
+            self.assertEqual(server.describe(v)["history"]["current"], 1)
+        self.assertFalse(a.called or b.called)
 
 
 class ProjectBase(Base):
@@ -549,6 +589,93 @@ class Server(Base):
             page.assert_called_with(update.INSTALLER)
         self.assertEqual(self.app.patience(), 10)      # with the window closed, the installer can replace its files
 
+    def published(self, body=b"the new installer", tag="v99.0.0", digest=None, broken=False):
+        """A stand-in for GitHub on this computer, and an updater that has finished downloading from it."""
+        class Site(server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                d = json.dumps({"tag_name": tag, "assets": [{"name": "Cutwillow-Setup.exe", "size": len(body), "digest": digest or "sha256:" + hashlib.sha256(body).hexdigest()}]}).encode()
+                data = d if self.path == "/latest" else body[:5] if broken else body
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        site = server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+        self.addCleanup(site.server_close)
+        self.addCleanup(site.shutdown)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        with mock.patch.dict(os.environ, {"CUTWILLOW_TEST_UPDATE": str(site.server_address[1])}):
+            self.ask("/api/update", {"now": "start"})
+            return self.downloaded()
+
+    def downloaded(self):
+        end = time.time() + 10
+        while (d := json.loads(self.ask("/api/update/progress")[1]))["stage"] == "downloading" and time.time() < end:
+            time.sleep(0.02)
+        return d
+
+    def test_an_update_is_downloaded_only_when_asked_and_checked(self):
+        self.ask("/api/update", {"found": "v99.0.0"})
+        self.assertEqual(json.loads(self.ask("/api/update/progress")[1])["stage"], None)
+        self.assertFalse(os.path.exists(update._folder()))
+        d = self.published()
+        self.assertEqual((d["stage"], d["version"], d["got"]), ("ready", "99.0.0", 17))
+        self.assertEqual(files.stem(self.app.updater.path), "Cutwillow-Setup-99.0.0-1")
+        self.assertEqual(json.loads(self.ask("/api/update", {"now": "stop"})[1])["stage"], None)
+
+    def test_a_wrong_or_older_file_is_never_used(self):
+        for how in ({"digest": "sha256:" + "0" * 64}, {"digest": "none"}, {"broken": True}, {"tag": "v0.0.1"}, {"tag": "nightly"}):
+            d = self.published(**how)
+            self.assertEqual((d["stage"], self.app.updater.path), ("failed", None), how)
+            self.assertTrue(d["error"])
+            with mock.patch.object(update, "_run") as run:
+                self.assertEqual(self.ask("/api/update", {"now": "restart"})[0], 400)
+                run.assert_not_called()
+        with mock.patch.object(update, "_open", side_effect=OSError):
+            self.ask("/api/update", {"now": "start"})
+            self.assertIn("internet", self.downloaded()["error"])
+
+    def test_an_update_waits_for_work_and_then_hands_over(self):
+        self.published()
+        go = lambda: self.ask("/api/update", {"now": "restart"}, w="mine")
+        with mock.patch.object(update, "_run") as run:
+            self.ask("/api/ping", w="other")
+            self.assertIn(b"Another Cutwillow window", go()[1])
+            self.ask("/api/bye", w="other")
+            self.app.posts += 1      # a note being saved
+            self.assertIn(b"still busy", go()[1])
+            self.app.posts -= 1
+            self.app.silences = mock.Mock(busy=True)      # a video being written
+            self.assertIn(b"still busy", go()[1])
+            self.app.silences = mock.Mock(busy=False)
+            with mock.patch.object(update, "commands_running", return_value=True):
+                self.assertIn(b"Your assistant", go()[1])
+            run.assert_not_called()
+            self.assertFalse(self.app.closing.is_set())
+            self.assertEqual(go(), (200, b'{"closing": true}'))
+            run.assert_called_once()
+        self.assertTrue(self.app.stop.wait(2))
+        self.assertEqual(self.ask("/api/update", {"star": False})[0], 400)      # nothing can be saved any more
+        with mock.patch.object(update, "VERSION", "99.0.0"):
+            back = update.resume()
+        self.assertEqual((back["port"], back["token"], back["done"]), (self.app.port, self.app.token, True))
+        self.assertIsNone(update.resume())      # once
+
+    def test_an_installer_that_cannot_start_leaves_the_app_open(self):
+        self.published()
+        with mock.patch.object(update, "_run", side_effect=OSError):
+            self.assertEqual(self.ask("/api/update", {"now": "restart"})[0], 400)
+        self.assertEqual((self.app.updater.stage, self.app.closing.is_set(), self.app.stop.is_set(), update.resume()), ("failed", False, False, None))
+        self.assertEqual(self.ask("/api/update", {"star": False})[0], 200)
+        self.published()
+        with open(self.app.updater.path, "ab") as f:
+            f.write(b"!")
+        with mock.patch.object(update, "_run") as run:
+            self.assertIn(b"changed", self.ask("/api/update", {"now": "restart"})[1])
+            run.assert_not_called()
+
     def test_the_window_may_only_reach_github_for_the_version(self):
         with urllib.request.urlopen(self.app.url()) as r:
             self.assertIn(f"connect-src 'self' {update.ASK};", r.headers["Content-Security-Policy"])
@@ -714,6 +841,141 @@ class Check(Base):
         self.assertEqual(check.Queue().ask(self.dir, "rev-1", 3), {"state": "none"})      # the same video again
         with mock.patch.object(check, "tool", return_value=None):
             self.assertEqual(check.Queue().ask(self.dir, "rev-1", 2), {"state": "none"})
+
+
+@unittest.skipUnless(files.tool("ffmpeg") and files.tool("ffprobe"), "ffmpeg is not installed")
+class Silences(Base):
+    def film(self, beeps, length=8, name="Talk.mp4", noise=0.0, video="testsrc=s=320x180:r=25"):
+        """A film with a tone at these moments, and the sound of a room between them."""
+        path = os.path.join(self.dir, name)
+        tone = beeps if isinstance(beeps, str) else "+".join(f"between(t,{a},{b})" for a, b in beeps) or "0"
+        subprocess.run([files.tool("ffmpeg"), "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", video, "-f", "lavfi", "-i", f"aevalsrc='0.3*sin(2*PI*440*t)*({tone})+{noise}*(random(0)*2-1)':s=48000",
+                        "-t", str(length), "-c:v", "mpeg4", "-q:v", "3", "-c:a", "aac", path], check=True)
+        return path
+
+    def near(self, got, want, by=0.07):
+        self.assertEqual(len(got), len(want), got)
+        for g, w in zip(got, want):
+            for x, y in zip(g, w):
+                self.assertAlmostEqual(x, y, delta=by)
+
+    def test_pauses_are_found_in_a_quiet_and_in_a_noisy_room(self):
+        for noise in (0, 0.03):
+            r = silence.find(self.film([(1, 2), (2.3, 3), (5, 7)], noise=noise))
+            self.near(r["pauses"], [(0, 1), (3, 5), (7, 8)])      # 0.3 seconds is part of talking
+            self.assertEqual(max(r["wave"]), 1)
+
+    def test_nothing_to_find_says_why(self):
+        self.assertEqual(silence.find(self.film([(0, 8)]))["pauses"], [])
+        self.assertEqual(silence.find(self.film([], noise=0.03))["pauses"], [])      # only a steady noise
+        self.assertIn("silent", silence.find(self.film([]))["why"])
+        mute = os.path.join(self.dir, "mute.mp4")
+        subprocess.run([files.tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:d=1", "-c:v", "mpeg4", mute], check=True)
+        self.assertIn("no sound", silence.find(mute)["why"])
+        with self.assertRaises(AppError):
+            silence.find(self.video("broken.mp4"))
+
+    def test_a_cut_is_a_new_version_and_the_original_stays(self):
+        v = self.film([(1, 3), (5, 7)])
+        before = self.bytes(v)
+        history.save(v, new=True)
+        notes.add(v, "here", 6)
+        made = silence.cut(v, [[0, 0.75], [3.3, 4.7]], longer=1)
+        self.assertEqual((self.bytes(v), os.path.basename(made)), (before, "Talk - no silences.mp4"))
+        self.assertAlmostEqual(files.probe(made)["duration"], 8 - 2.15, delta=0.1)
+        self.near(silence.find(made)["pauses"], [(2.25, 2.85), (4.85, 5.85)])      # sound is where it should be
+        last = history.versions(self.dir, "talk")[-1]
+        self.assertEqual((last["number"], last["prompts"], last["summary"]), (2, ["Cut the silences longer than 1 second"], "2 silences cut"))
+        self.assertAlmostEqual(sum(e["shift"] for e in last["edits"]), -2.15, delta=0.05)
+        self.assertEqual([x[:2] for x in history.taken_out(made)], [(2, 1)])
+        self.assertEqual(check.Queue().ask(self.dir, "talk", 2), {"state": "none"})      # our own work is not checked as an assistant's
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["notes", made])
+        self.assertIn("V2 is V1 with silences cut by Cutwillow", out.getvalue())
+        again = silence.cut(made, [[4.9, 5.7]])
+        self.assertEqual(os.path.basename(again), "Talk - no silences 2.mp4")
+        self.assertEqual([x[:2] for x in history.taken_out(again)], [(2, 1), (3, 2)])
+        with open(again, "ab") as f:
+            f.write(b"by an assistant")
+        history.save(again, prompts=["brighter"])
+        self.assertEqual(history.taken_out(again), [])
+
+    def test_picture_and_sound_stay_together_after_many_cuts(self):
+        flash = "color=black:s=160x90:r=30,drawbox=c=white:t=fill:enable='gte(mod(t,0.5),0.25)'"
+        v = self.film("gte(mod(t,0.5),0.25)", 60, video=flash)
+        history.save(v, new=True)
+        with mock.patch.object(silence, "_graph", wraps=silence._graph) as graph:
+            made = silence.cut(v, [[i / 2 + 0.05, i / 2 + 0.2] for i in range(120)])
+        self.assertEqual(graph.call_count, 1)
+        raw = lambda *a: subprocess.run([files.tool("ffmpeg"), "-v", "error", "-i", made, *a, "-"], capture_output=True, check=True).stdout
+        light = raw("-vf", "fps=100,scale=1:1,format=gray", "-f", "rawvideo")
+        loud = raw("-ac", "1", "-ar", "8000", "-f", "u8")
+        loud = [max(abs(x - 128) for x in loud[i:i + 80]) for i in range(0, len(loud) - 80, 80)]      # both 100 times a second now
+        flashes = [i for i in range(1, len(light)) if light[i - 1] < 128 <= light[i]]
+        tones = [i for i in range(3, len(loud)) if max(loud[i - 3:i]) < 15 <= loud[i]]
+        self.assertEqual((len(flashes), len(tones)), (120, 120))
+        self.assertLess(max(abs(x - y) for x, y in zip(flashes, tones)), 6)      # hundredths of a second
+
+    def test_a_very_long_list_of_cuts_fits(self):
+        v = self.film([(0, 30)], 30, video="testsrc=s=64x64:r=30")
+        history.save(v, new=True)
+        cuts = [[i / 50 + 0.02, i / 50 + 0.13] for i in range(0, 1480, 8)]
+        with mock.patch.object(silence, "LONG", 1000):
+            if subprocess.run([files.tool("ffmpeg"), "-v", "error", "-/version", "x"], capture_output=True).stderr.startswith(b"Unrecognized"):
+                self.skipTest("this FFmpeg can't read long lists from a file")
+            made = files.probe(silence.cut(v, cuts))["duration"]
+            self.assertAlmostEqual(made, 30 + sum(e["shift"] for e in history.versions(self.dir, "talk")[-1]["edits"]), delta=0.1)
+
+    def test_what_cannot_be_cut_changes_nothing(self):
+        v = self.film([(1, 3), (5, 7)])
+        with self.assertRaisesRegex(AppError, "as a version first"):
+            silence.cut(v, [[3, 5]])
+        history.save(v, new=True)
+        for cuts, why in (([], "at least one"), ([[0, 8]], "Almost nothing"), ([[float("nan"), 2]], "can't be read")):
+            with self.assertRaisesRegex(AppError, why):
+                silence.cut(v, cuts)
+        seen = sorted(os.listdir(self.dir))
+        stopped = silence.Job()
+        stopped.stop = True
+        with self.assertRaises(silence.Stopped):
+            silence.cut(v, [[3, 5]], job=stopped)
+        with mock.patch.object(silence, "ENCODERS", (("nonsense",),)), self.assertRaises(AppError):
+            silence.cut(v, [[3, 5]])
+
+        def newer(*a):      # someone saves another version while this one is being written
+            silence_write(*a)
+            history.save(self.video("Talk 2.mp4"), prompts=["x"], video="talk")
+        silence_write = silence._write
+        with mock.patch.object(silence, "_write", newer), self.assertRaisesRegex(AppError, "newer version"):
+            silence.cut(v, [[3, 5]])
+        with self.assertRaisesRegex(AppError, "isn't the newest"):
+            silence.cut(v, [[3, 5]])
+        self.assertEqual(sorted(os.listdir(self.dir)), sorted([*seen, "Talk 2.mp4"]))
+        self.assertEqual([f for f in os.listdir(os.path.join(self.dir, history.DIR)) if "cutting" in f], [])
+
+    def test_phone_videos_and_odd_sizes(self):
+        v = self.film([(1, 3), (5, 7)], name="a.mp4", video="testsrc=s=322x182:r=30")
+        turned = os.path.join(self.dir, "Phone.mov")
+        subprocess.run([files.tool("ffmpeg"), "-v", "error", "-display_rotation", "90", "-i", v, "-c", "copy", turned], check=True)
+        history.save(turned, new=True)
+        made = files.probe(silence.cut(turned, [[3, 5]]))
+        self.assertEqual((made["width"], made["height"]), (182, 322))
+
+    def test_the_window_asks_and_waits(self):
+        v = self.film([(1, 3), (5, 7)])
+        history.save(v, new=True)
+        desk, end = silence.Desk(), time.time() + 60
+        while (r := desk.listen(v))["state"] == "working" and time.time() < end:
+            time.sleep(0.05)
+        self.near(r["pauses"], [(0, 1), (3, 5), (7, 8)])
+        self.assertEqual(desk.progress(v), {"state": "none"})
+        desk.start(v, [[3, 5]], 1)
+        with self.assertRaisesRegex(AppError, "already"):
+            desk.start(v, [[3, 5]], 1)
+        self.assertTrue(desk.busy)
+        while (r := desk.progress(v))["state"] == "working" and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual((r["state"], os.path.isfile(r["video"]), desk.busy), ("done", True, False), r)
 
 
 class Commands(Base):

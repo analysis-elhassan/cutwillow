@@ -10,9 +10,9 @@
 
 A version can also keep the project files it was made from. They are listed in a "manifest", which is itself an object.
 A version is never changed after it is written. Only restore replaces files of yours, and it keeps today's copies first."""
-import contextlib, datetime, hashlib, json, os, re, shutil, time, uuid
+import contextlib, datetime, hashlib, json, os, re, shutil, threading, time, uuid
 from . import notes as notes_mod, project as files_of
-from .files import AppError, clock, is_video, lock, probe, read_json, same_path, stem, write_atomic, write_json
+from .files import AppError, clock, data_dir, is_video, lock, probe, read_json, same_path, stem, write_atomic, write_json
 
 DIR = ".cutwillow"
 OLD_DIR = ".cutloom"      # what early test builds used; still read and added to where it exists
@@ -268,14 +268,89 @@ def wishes(path):
     return undo, [(n, m["why"]) for n, m in said.items() if m["mark"] == "bad" and m["why"] and n != now]
 
 
+def taken_out(path):
+    """Silences that Cutwillow cut since an assistant last made a version. -> [(version, the one before it, [[start, end]])]
+    The project an assistant works from doesn't know about them, so a new render would bring them back."""
+    h, out = lookup(path), []
+    if not h or not h["current"]:
+        return out
+    line, by = chain(h["versions"], h["current"]), {v["number"]: v for v in h["versions"]}
+    for n, older in zip(line, line[1:]):
+        if by[n].get("tool") == "silences":
+            out.insert(0, (n, older, by[n]["cuts"]))
+        elif by[n]["kind"] != "restore":
+            break
+    return out
+
+
 def thumb_path(folder, sha):
     object_path(folder, sha)      # checks the name
     return os.path.join(_root(folder), "thumbs", f"{sha}.jpg")
 
 
-def _unchanged(v, path):
+_reading = threading.Lock()
+
+
+def _unchanged(v, path, sure=True):
+    """Is this file still that version? The same size and date is enough. A copied folder has new dates, so then the
+    contents decide: a few places first, and the whole file only when those agree.
+    sure=False stops after the few places, for lists of many files."""
     st = os.stat(path)
-    return v["size"] == st.st_size and v["mtime"] == st.st_mtime_ns
+    if v["size"] != st.st_size:
+        return False
+    if v["mtime"] == st.st_mtime_ns:
+        return True
+    known = _known().get(os.path.abspath(path))
+    if known and known[:2] == [st.st_size, st.st_mtime_ns]:
+        return known[2] == v["sha256"]
+    if not _looks_same(path, object_path(os.path.dirname(path), v["sha256"]), st.st_size):
+        return False
+    return not sure or _contents(path) == v["sha256"]
+
+
+def _looks_same(a, b, size, places=8, piece=1 << 16):
+    """Compare a few places, from the first bytes to the last."""
+    try:
+        with open(a, "rb") as x, open(b, "rb") as y:
+            for i in range(places):
+                at = max(0, size - piece) * i // (places - 1)
+                x.seek(at)
+                y.seek(at)
+                if x.read(piece) != y.read(piece):
+                    return False
+        return True
+    except FileNotFoundError:      # no saved copy to compare with, so only the whole file can tell
+        return True
+
+
+def _known():
+    """Files that were read in full before: {path: [size, mtime, sha256]}"""
+    try:
+        return dict(read_json(os.path.join(data_dir(), "contents.json")))
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _contents(path):
+    """The sha256 of a file, remembered until its size or date changes. None if something is writing to it."""
+    path = os.path.abspath(path)
+    with _reading:      # the window asks again every few seconds; a big file is still read only once
+        st, known = os.stat(path), _known()
+        facts = [st.st_size, st.st_mtime_ns]
+        if path in known and known[path][:2] == facts:
+            return known[path][2]
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            while chunk := f.read(1 << 22):
+                h.update(chunk)
+        st = os.stat(path)
+        if facts != [st.st_size, st.st_mtime_ns]:
+            return None
+        known.pop(path, None)
+        known[path] = [*facts, h.hexdigest()]
+        with contextlib.suppress(OSError):
+            write_json(os.path.join(data_dir(), "contents.json"), dict(list(known.items())[-500:]))
+        return h.hexdigest()
 
 
 def lookup(path):
