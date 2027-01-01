@@ -268,6 +268,21 @@ def wishes(path):
     return undo, [(n, m["why"]) for n, m in said.items() if m["mark"] == "bad" and m["why"] and n != now]
 
 
+def taken_out(path):
+    """Silences that Cutwillow cut since an assistant last made a version. -> [(version, the one before it, [[start, end]])]
+    The project an assistant works from doesn't know about them, so a new render would bring them back."""
+    h, out = lookup(path), []
+    if not h or not h["current"]:
+        return out
+    line, by = chain(h["versions"], h["current"]), {v["number"]: v for v in h["versions"]}
+    for n, older in zip(line, line[1:]):
+        if by[n].get("tool") == "silences":
+            out.insert(0, (n, older, by[n]["cuts"]))
+        elif by[n]["kind"] != "restore":
+            break
+    return out
+
+
 def thumb_path(folder, sha):
     object_path(folder, sha)      # checks the name
     return os.path.join(_root(folder), "thumbs", f"{sha}.jpg")

@@ -377,7 +377,8 @@ def saved(folder, key, number):
 
 
 def possible(folder, key, number):
-    return _pair(folder, key, number)[1] is not None
+    v, older = _pair(folder, key, number)
+    return older is not None and not v.get("tool")      # what Cutwillow changed itself needs no check
 
 
 def check(folder, key, number):
@@ -387,6 +388,8 @@ def check(folder, key, number):
     v, older = _pair(folder, key, number)
     if not older:
         raise AppError(f"V{number} has no earlier version to compare with.")
+    if v.get("tool"):
+        raise AppError(f"Cutwillow made V{number} itself, by cutting silences. There is no list from an assistant to check.")
     if not ready():
         raise AppError("Comparing versions needs FFmpeg, which isn't on this computer.")
     paths = [history.object_path(folder, x["sha256"]) for x in (older, v)]

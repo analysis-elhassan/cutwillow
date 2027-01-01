@@ -36,6 +36,19 @@ with tempfile.TemporaryDirectory() as d:
         assert os.path.isfile(os.path.join(app, "_internal", "cutwillow", "ffmpeg", "ffmpeg.exe")), "FFmpeg is in the app"
         found = cli("check", os.path.dirname(film), "river-film", "2")
         assert "change found" in found and "length agrees" in found, "comparing versions said: " + found
+        talk, ask = os.path.join(d, "talk", "Talk.mp4"), lambda route, body=None: json.load(urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{s['port']}{route}?" + urllib.parse.urlencode({"t": s["token"], "path": talk}), data=body and json.dumps(body).encode()), timeout=30))
+        os.mkdir(os.path.dirname(talk))
+        subprocess.run([os.path.join(app, "_internal", "cutwillow", "ffmpeg", "ffmpeg.exe"), "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30", "-f", "lavfi", "-i",
+                        "aevalsrc='0.3*sin(2*PI*440*t)*(between(t,0,2)+between(t,5,7))':s=48000", "-t", "7", "-c:v", "mpeg4", talk], check=True)
+        cli("save", talk, "--new")
+        for route, start in (("/api/silence", None), ("/api/silence/cut", {"cuts": [[2.25, 4.75]], "longer": 1})):
+            r, end = ask(route, start), time.time() + 60
+            while r["state"] == "working" and time.time() < end:
+                time.sleep(0.3)
+                r = ask(route)
+            assert r["state"] == "done", f"{route} said {r}"
+        assert os.path.isfile(r["video"]) and "1 silence cut" in cli("log", os.path.dirname(talk)), "cutting a silence"
         words = os.path.join(d, "said.wav")      # a Windows voice reads a note, and the app writes it down
         subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
                         "$s.SetOutputToWaveFile($env:SAID, (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono'))); $s.Speak('Move the caption up a little.'); $s.Dispose()"],

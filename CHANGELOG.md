@@ -1,5 +1,10 @@
 # Changelog
 
+## Next version
+
+- New: Find silences, under the new Tools button beside Play. It shows the long pauses in your video on a picture of the sound. Keep the ones you want, listen to the result, and save the shorter video as a new version. It's free and uses no AI, and the video you had stays as it was.
+- After such a cut, the next request tells your assistant which parts were taken out, so a new render doesn't bring the silences back.
+
 ## 0.5.2
 
 - The check now sees small changes, such as a different word in a title or caption. Before, only larger ones were found. Earlier results are checked again.
