@@ -128,9 +128,9 @@ def _encoder(path):
     raise AppError("This video can't be written on this computer.")
 
 
-def _write(path, cuts, length, sound, to, job):
-    """Write the shorter video. job.part goes from 0 to 1; job.stop ends it."""
-    graph, left = _graph(cuts, sound), length - sum(b - a for a, b in cuts)
+def write(path, graph, sound, left, to, job, what="The shorter video", cwd=None):
+    """Write a changed video with FFmpeg: graph makes the picture [v], sound says where the sound comes from, left is its length.
+    job.part goes from 0 to 1; job.stop ends it."""
     with tempfile.TemporaryDirectory() as tmp, open(os.path.join(tmp, "said"), "w+b") as said:
         if len(graph) > LONG:
             with open(os.path.join(tmp, "graph"), "w") as f:
@@ -138,9 +138,9 @@ def _write(path, cuts, length, sound, to, job):
             graph = ["-/filter_complex", os.path.join(tmp, "graph")]
         else:
             graph = ["-filter_complex", graph]
-        run = subprocess.Popen(_start("-i", path, *graph, "-map", "[v]", *(["-map", "[a]", "-c:a", "aac", "-b:a", "192k"] if sound else []), *_encoder(path),
+        run = subprocess.Popen(_start("-i", path, *graph, "-map", "[v]", *sound, *_encoder(path),
                                       "-fps_mode", "vfr", "-movflags", "+faststart", "-progress", "pipe:1", "-y", to),
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=said, text=True, **LOW)
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=said, text=True, cwd=cwd, **LOW)
         try:
             with run.stdout:
                 for line in run.stdout:
@@ -152,14 +152,14 @@ def _write(path, cuts, length, sound, to, job):
             if run.wait():
                 said.seek(0)
                 full = b"No space left" in said.read()
-                raise AppError("There isn't enough free space on this disk. Nothing was changed." if full else "The shorter video couldn't be written. Nothing was changed.")
+                raise AppError("There isn't enough free space on this disk. Nothing was changed." if full else f"{what} couldn't be written. Nothing was changed.")
         finally:
             if run.poll() is None:
                 run.kill()
                 run.wait()
     made = probe(to).get("duration") or 0
     if abs(made - left) > 0.5:
-        raise AppError("The shorter video didn't come out right, so it wasn't kept. Nothing was changed.")
+        raise AppError(f"{what} didn't come out right, so it wasn't kept. Nothing was changed.")
 
 
 class Stopped(Exception):
@@ -171,12 +171,12 @@ class Job:
         self.part, self.stop, self.state, self.why, self.video = 0.0, False, "working", None, None
 
 
-def _name(folder, past):
+def new_name(folder, past, what="no silences"):
     """A new file name that no file and no earlier version has."""
     base, taken = os.path.splitext(past[-1]["file"])[0], {v["file"].lower() for v in past}
-    base, n = re.sub(r" - no silences( \d+)?$", "", base), 1
+    base, n = re.sub(rf" - {what}( \d+)?$", "", base), 1
     while True:
-        name = f"{base} - no silences{f' {n}' if n > 1 else ''}.mp4"
+        name = f"{base} - {what}{f' {n}' if n > 1 else ''}.mp4"
         if name.lower() not in taken and not os.path.exists(os.path.join(folder, name)):
             return os.path.join(folder, name)
         n += 1
@@ -199,14 +199,15 @@ def cut(path, cuts, longer=None, job=None, into=None):
     tmp = os.path.join(history._root(folder), f"cutting-{uuid.uuid4().hex[:12]}.mp4")      # not in the folder itself, where a half-written video would be noticed
     made, same = None, False
     try:
-        _write(path, cuts, length, bool(_has_sound(path)), tmp, job)
+        sound = bool(has_sound(path))
+        write(path, _graph(cuts, sound), ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"] if sound else [], length - sum(b - a for a, b in cuts), tmp, job)
         if job.stop:
             raise Stopped
         with contextlib.suppress(OSError):
             same = (history.lookup(path) or {}).get("current") == h["current"] == history.versions(folder, h["key"])[-1]["number"]
         if not same:
             raise AppError("This video changed or got a newer version while the silences were being cut. Nothing was saved. Try again on the newest one.")
-        made = _name(folder, h["versions"])
+        made = new_name(folder, h["versions"])
         os.rename(tmp, made)
         edits, gone = [], 0.0
         for a, b in cuts:
@@ -230,8 +231,8 @@ def cut(path, cuts, longer=None, job=None, into=None):
             os.remove(tmp)
 
 
-def _has_sound(path):
-    r = subprocess.run([tool("ffprobe"), "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", path],
+def has_sound(path, ask="index"):
+    r = subprocess.run([tool("ffprobe"), "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0", "-show_entries", f"stream={ask}", "-of", "csv=p=0", path],
                        stdin=subprocess.DEVNULL, capture_output=True, **LOW)
     return r.stdout.strip()
 

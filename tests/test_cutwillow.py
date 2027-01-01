@@ -980,8 +980,8 @@ class Silences(Base):
         def newer(*a):      # someone saves another version while this one is being written
             silence_write(*a)
             history.save(self.video("Talk 2.mp4"), prompts=["x"], video="talk")
-        silence_write = silence._write
-        with mock.patch.object(silence, "_write", newer), self.assertRaisesRegex(AppError, "newer version"):
+        silence_write = silence.write
+        with mock.patch.object(silence, "write", newer), self.assertRaisesRegex(AppError, "newer version"):
             silence.cut(v, [[3, 5]])
         with self.assertRaisesRegex(AppError, "isn't the newest"):
             silence.cut(v, [[3, 5]])
