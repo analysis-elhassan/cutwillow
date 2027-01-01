@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as d:
                 time.sleep(0.3)
                 r = ask(route)
             assert r["state"] == "done", f"{route} said {r}"
-        assert os.path.isfile(r["video"]) and "1 silence cut" in cli("log", os.path.dirname(talk)), "cutting a silence"
+        assert os.path.isfile(r["video"]) and "Silences cut" in cli("log", os.path.dirname(talk)), "cutting a silence"
         words = os.path.join(d, "said.wav")      # a Windows voice reads a note, and the app writes it down
         subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
                         "$s.SetOutputToWaveFile($env:SAID, (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono'))); $s.Speak('Move the caption up a little.'); $s.Dispose()"],

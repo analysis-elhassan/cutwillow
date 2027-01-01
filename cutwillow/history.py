@@ -277,6 +277,18 @@ def wishes(path):
     return undo, [(n, m["why"]) for n, m in said.items() if m["mark"] == "bad" and m["why"] and n != now]
 
 
+def keep_first(path, into=None):
+    """Before Cutwillow edits a video itself: the video as it is now becomes a version, when it isn't one yet. -> its history
+    into: the video it is the next version of; without it, one that was never saved starts a history of its own."""
+    h = lookup(path)
+    if h and h["current"]:
+        return h
+    key = h["key"] if h else into
+    home = key and project_folder(os.path.dirname(path), key)
+    save(path, video=key, new=not key, prompts=["The video as it was before a quick edit"] if key else (), summary="Before the quick edit" if key else "Original", made_by="You", project=None if home and os.path.isdir(home) else False)
+    return lookup(path)
+
+
 def taken_out(path):
     """Silences that Cutwillow cut since an assistant last made a version. -> [(version, the one before it, [[start, end]])]
     The project an assistant works from doesn't know about them, so a new render would bring them back."""
@@ -373,6 +385,17 @@ def lookup(path):
             now = next((v["number"] for v in reversed(mine) if _unchanged(v, path)), None)
             best = (mine[-1]["saved"], {**h, "current": now, "project": project_folder(folder, h["key"]), "forks": forks(folder, h["key"])})
     return best and best[1]
+
+
+def same_as(path, all_videos):
+    """For a video without a history: the newest saved version in this folder that holds exactly the same video, or None.
+    Only a file of the same size that agrees in a few places is read in full, and only once."""
+    folder, size = os.path.dirname(path), os.path.getsize(path)
+    for h in all_videos:
+        for v in reversed(h["versions"]):
+            if v["size"] == size and _looks_same(path, object_path(folder, v["sha256"]), size) and _contents(path) == v["sha256"]:
+                return {"key": h["key"], "title": h["title"], "number": v["number"], "name": v["file"], "video": newest_file(folder, h["key"])}
+    return None
 
 
 def _room(folder, size, what):

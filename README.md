@@ -57,7 +57,7 @@ Checking changes needs [FFmpeg](https://ffmpeg.org/download.html). If you don't 
 
 The first time you open Cutwillow, a one-minute tour shows you these steps on a sample film. It is always there under **Help**.
 
-1. Open a video and press **Save as version**. That's V1.
+1. Open a video. It's your **Original (V1)**. Cutwillow keeps a copy by itself at your first edit, or when you copy a request.
 2. Pause where something is wrong, press **N**, write a note, and draw on the picture if it helps. Or press **T** and say it.
 3. Press **Copy request for your assistant** and paste it there.
 4. Your assistant renders a new file and saves it as V2, naming the notes it fixed. The window tells you when it's there.
@@ -106,7 +106,7 @@ Anything else you write goes to your assistant only. Under a broken rule, **It's
 
 ### Cutting silences
 
-**Tools**, then **Find silences**, shows the pauses longer than half a second, one second or two. Untick the ones you want to keep, and play the result before you decide. Cutwillow then writes a new file and saves it as the next version; the video you had doesn't change. It needs no AI and works on your computer. The whole video is written again, so a one-hour video can take a quarter of an hour or more, and only its first sound track is kept. A pause with other sound in it, such as loud traffic, isn't found.
+**Cut silences**, under **Quick edits** below the video, shows the pauses longer than half a second, one second or two. Untick the ones you want to keep, and play the result before you decide. Cutwillow keeps your video as a version if it isn't one yet, then writes a new file and saves it as the next version; the video you had doesn't change. It needs no AI and works on your computer. The whole video is written again, so a one-hour video can take a quarter of an hour or more, and only its first sound track is kept. A pause with other sound in it, such as loud traffic, isn't found.
 
 ### What the check can and can't tell
 
@@ -122,7 +122,7 @@ It compares the picture and the loudness of the sound, four times a second, on y
 
 ### Project files
 
-Tick **Keep the project files too** when you save a version, or have your assistant add `--project "folder"`. Then the code, footage and sound behind the video are kept as well. Files that didn't change are stored once.
+Tick **Also keep the files my AI assistant used to make this video** when you save a version, or have your assistant add `--project "folder"`. Then the code, footage and sound behind the video are kept as well. Files that didn't change are stored once.
 
 - **Passwords and keys are left out.** Files such as `.env`, and text files that seem to contain a key, are skipped and listed. This check catches common cases, not all of them.
 - **Leave out more** with a `.cutwillowignore` file in the project folder: one name or folder per line, such as `renders/` or `*.wav`.

@@ -70,6 +70,16 @@ function chain(x) {      // a version and everything it was built on, newest fir
 const me = () => cmp ? ver(cmp.b) : old || ver(info.history?.current) || null;
 /* The same, but for a file that changed since: the version it was last saved as. */
 const lastSaved = () => all().filter(x => x.file.toLowerCase() === info.name.toLowerCase()).at(-1) || null;
+/* The first version of a video is shown as Original, also when it was saved long ago. Only the name on screen: its number and saved words stay. */
+const isFirst = x => x.number === 1 && x.kind === "save";
+const named = x => isFirst(x) ? "Original (V1)" : "V" + x.number;
+const told = x => isFirst(x) && /^(First version|Original)$/.test(x.summary) ? "" : x.summary;
+const titled = x => named(x) + (told(x) ? ": " + told(x) : "");
+/* A video that was just opened is the original too. No copy of it is made until the first edit or request, and nothing on
+   the screen may say otherwise. replaced: files another program changed before there was a copy. separate: files that hold
+   the same video as a saved version, and that the person wants to keep apart. nextOf: what the person said a file follows. */
+const replaced = new Set(), separate = new Set(), nextOf = new Map();
+const isNew = () => !!info && !info.history && !replaced.has(info.path);
 const near = () => me() || lastSaved();
 const canWrite = () => !!info && !old && !cmp;
 
@@ -273,7 +283,8 @@ $("focusBtn").onclick = togglePanels;
 
 /* ---------- drawing the page ---------- */
 function render() {
-  $("toolsBtn").hidden = !info.tools || !canWrite();
+  $("quick").hidden = !info.tools || !canWrite();
+  $("cutBtn").setAttribute("aria-pressed", !!quiet);
   renderTop(); renderTree(); renderCompare(); renderStrip(); renderStory(); renderTray(); showInk(); showPlaces(); askRules(); askChecks();
 }
 
@@ -283,20 +294,21 @@ function renderTree() {
   const h = info.history, find = $("search").value.trim().toLowerCase(), past = all(), lane = new Map(), now = me();
   for (const x of [...past].reverse()) if (!lane.has(x)) { const free = lane.size ? Math.max(...lane.values()) + 1 : 0; for (const y of chain(x)) { if (lane.has(y)) break; lane.set(y, free); } }
   const rows = [], beside = Math.max(0, ...lane.values()) + 1;      // clear of every line that passes by
-  if (!ver(h?.current)) rows.push({ x: 0, from: lastSaved(), id: "now", on: !now, name: "Not saved", text: lastSaved() ? `Changed since V${lastSaved().number}` : info.name, small: "Press “Save as version” to keep it", click: () => watch(null) });
+  if (isNew()) rows.push({ x: 0, from: null, id: "now", on: !now, name: "Original (V1)", text: info.name, small: "Kept automatically at your first edit", click: () => watch(null) });
+  else if (!ver(h?.current)) rows.push({ x: 0, from: lastSaved(), id: "now", on: !now, name: "Not saved", text: lastSaved() ? `Changed since V${lastSaved().number}` : "Changed before a copy was kept", small: "Press “Save as version” to keep it", click: () => watch(null) });
   for (const x of [...past].reverse()) {
     for (const f of h.forks.filter(f => f.number === x.number).reverse()) rows.push({ x: beside, from: x, id: f.id, apart: true, gone: f.missing || !f.video, name: "Branch", text: f.title,
       small: f.missing ? "Its folder can't be found" : f.video ? "Separate video, opens on click" : "Its video file is gone", click: f.video ? () => openPath(f.video) : null });
-    rows.push({ x: lane.get(x), from: parent(x), id: x, on: x === now, version: x, name: "V" + x.number, text: x.summary,
+    rows.push({ x: lane.get(x), from: parent(x), id: x, on: x === now, version: x, name: named(x), text: told(x),
       small: [x.duration ? short(x.duration) : null, size(x.size)].filter(Boolean).join(", "), click: () => cmp ? compareWith(x) : watch(x) });
   }
   if (h?.origin) rows.push({ x: 0, from: null, id: "origin", apart: true, gone: !h.origin.video, name: "From", text: `${h.origin.title} V${h.origin.number}`, small: h.origin.video ? "The original, opens on click" : "The original can't be found", click: h.origin.video ? () => openPath(h.origin.video) : null });
   if (h?.origin && past.length) rows.find(r => r.id === past[0]).from = "origin";
-  const text = r => r.version ? ["V" + r.version.number, r.version.summary, ...r.version.prompts, ...r.version.changes, r.version.why, ...r.version.resolved.map(n => n.text)].join("\n") : r.name + " " + r.text;
+  const text = r => r.version ? [r.name, "V" + r.version.number, r.version.summary, ...r.version.prompts, ...r.version.changes, r.version.why, ...r.version.resolved.map(n => n.text)].join("\n") : r.name + " " + r.text;
   const seen = rows.filter(r => !find || text(r).toLowerCase().includes(find));
   const at = r => 13 + Math.min(r.x, 4) * 16, spots = new Map();
   const cards = seen.map(r => {
-    const b = el("button", { className: "ver" + (r.apart ? " apart" : "") + (r.gone ? " gone" : ""), disabled: !r.click, title: r.text, onclick: r.click },
+    const b = el("button", { className: "ver" + (r.apart ? " apart" : "") + (r.gone ? " gone" : ""), disabled: !r.click, title: r.text || r.name, onclick: r.click },
       r.version ? el("span", { className: "th" }, r.version.thumb ? el("img", { alt: "", src: url("thumb", { path: info.path, key: h.key, n: r.version.number }) }) : null) : null,
       el("span", { className: "ttl" }, el("b", { textContent: r.name }), r.text), el("small", { textContent: r.small }),
       r.version?.mark ? el("span", { className: "badge " + r.version.mark, textContent: r.version.mark === "best" ? "Best so far" : "Didn't work" }) : null);
@@ -378,7 +390,7 @@ function renderStrip() {
     b.style.left = share(from) + "%"; b.style.width = `calc(${share(to) - share(from)}% - 2px)`; b.style.top = 3 + r * 29 + "px";
     return b;
   }));
-  if (!placed.length) $("lane").append(el("span", { textContent: list.length ? "No times given for these changes" : me() ? "Nothing listed" : "Not saved as a version yet" }));
+  if (!placed.length) $("lane").append(el("span", { textContent: list.length ? "No times given for these changes" : me() ? "Nothing listed" : isNew() ? "No changes yet" : "Not saved as a version yet" }));
   const tall = Math.max(1, ends.length) * 29 + 3;
   $("lane").style.height = tall + "px"; $("labC").style.height = Math.min(tall, 119) + "px";
   $("pins").replaceChildren(...(d ? myNotes() : []).map((n, i) => {
@@ -459,15 +471,15 @@ function renderStory() {
   if (ruling) return $("story").replaceChildren(...rulesStory());
   if (cmp) {
     const o = ver(cmp.a), left = between(o, x).up, diff = x.duration && o.duration ? Math.round((x.duration - o.duration) * 10) / 10 : null;
-    out.push(el("h2", { textContent: `V${o.number} to V${x.number}` }), el("p", { className: "meta", textContent: count(list.filter(e => !e.extra).length, "change") + (diff === null ? "" : diff ? `, ${count(Math.abs(diff), "second")} ${diff < 0 ? "shorter" : "longer"}` : ", same length") }));
+    out.push(el("h2", { textContent: `${named(o)} to ${named(x)}` }), el("p", { className: "meta", textContent: count(list.filter(e => !e.extra).length, "change") + (diff === null ? "" : diff ? `, ${count(Math.abs(diff), "second")} ${diff < 0 ? "shorter" : "longer"}` : ", same length") }));
     out.push(el("div", { className: "acts" }, line("Bring back V" + o.number, () => bringBack(o))));
     if (left.length) out.push(el("p", { className: "meta", textContent: `V${x.number} doesn't build on ${left.map(y => "V" + y.number).reverse().join(", ")}, so those changes aren't in it.` }));
   } else if (x) {
-    out.push(el("h2", { textContent: `V${x.number}: ${x.summary}` }), el("p", { className: "meta", textContent: when(x.saved) + (x.madeBy ? `, by ${x.madeBy}` : ""), title: x.file }));
+    out.push(el("h2", { textContent: titled(x) }), el("p", { className: "meta", textContent: when(x.saved) + (x.madeBy ? `, by ${x.madeBy}` : ""), title: x.file }));
     if (x.kind === "fork") out.push(el("p", { className: "meta", textContent: `Started from ${x.from.title} V${x.from.number}. The original isn't affected by changes here.` }));
     out.push(...verdict(x), ...ruleAnswers(x));
   } else {
-    out.push(el("h2", { textContent: info.name }), el("p", { className: "meta", textContent: near() ? `This file changed since it was saved as V${near().number}.` : "Not saved as a version yet. Save it to keep a full copy in this folder, so you can always come back to it." }));
+    out.push(el("h2", { textContent: info.name }), el("p", { className: "meta", textContent: near() ? `This file changed since it was saved as V${near().number}.` : isNew() ? "Original (V1). There is no copy yet. Cutwillow makes one by itself at your first edit, or when you copy a request for your assistant." : "Another program changed this file before Cutwillow made a copy, so the earlier one isn't here. Save it as a version to keep it as it is now." }));
   }
   for (const y of cmp ? [ver(cmp.a), ...between(ver(cmp.a), x).down] : x ? [x] : []) {
     if (y.prompts.length) head(cmp ? `You asked for V${y.number}` : "You asked");
@@ -524,14 +536,49 @@ function renderTray() {
   if (ruling && pendingAt === null) return void $("request").replaceChildren(...rulesTray());
   if (old) return void $("request").replaceChildren(el("p", { textContent: `V${x.number} is only in the history now. Bring it back to write notes on it or work from it.` }), el("button", { className: "gold wide", textContent: "Bring back V" + x.number, onclick: () => bringBack(x) }));
   if (cmp) return void $("request").replaceChildren(el("p", { textContent: `Press N to write a note on V${x.number} at this moment.` }));
+  if (info.sameAs && !separate.has(info.path)) return void $("request").replaceChildren(...sameTray());
   const next = el("b", { textContent: "Next: " });
-  if (!n && !u && !k && !x) return void $("request").replaceChildren(el("p", {}, next, "save this video as a version, so you can always come back to it."), el("button", { className: "gold wide", textContent: "Save as version", onclick: () => $("saveVersionBtn").click() }));
+  if (!n && !u && !k && !x && !isNew()) return void $("request").replaceChildren(el("p", {}, next, "save this video as a version, so you can always come back to it."), el("button", { className: "gold wide", textContent: "Save as version", onclick: () => $("saveVersionBtn").click() }));
   if (!n && !u && !k) return void $("request").replaceChildren(el("p", {}, next, "play the video. Where something looks wrong, press N and say what to change."));
   const opened = $("request").querySelector("details")?.open;
   $("request").replaceChildren(el("p", {}, el("b", { textContent: [n && count(n, "open note"), u && `${count(u, "change")} to undo`, k && `${count(k, "broken rule")} to put right`].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1") }), " will go into the next version. Paste the message into your assistant, such as Claude Code."),
     ...x && x !== all().at(-1) ? [el("p", { className: "meta", textContent: `This starts from V${x.number}. Changes made after it won't be included. To keep them, open V${all().at(-1).number} and ask there.` })] : [],
-    el("button", { className: "gold wide", textContent: "Copy request for your assistant", onclick: () => copy(message(), "Request copied. Paste it into your assistant (Ctrl+V).") }),
+    follows(nextOf.get(info.path) || "", key => nextOf.set(info.path, key)) || "",
+    el("button", { className: "gold wide", textContent: "Copy request for your assistant", onclick: copyRequest }),
     el("details", { open: !!opened }, el("summary", { textContent: "See the message" }), el("pre", { textContent: message() })));
+}
+/* The same video again, under another name in this folder. */
+function sameTray() {
+  const { title, number, name, video } = info.sameAs, apart = line("Keep as a separate video", () => { separate.add(info.path); renderTray(); });
+  return [el("p", {}, el("b", { textContent: `This is the same video as ${title}, V${number}.` }), video ? " Open that one to go on with its versions." : ` Its versions are still here, but "${name}" isn't. To go on with them, give this file that name again.`),
+    video ? el("button", { className: "gold wide", textContent: "Open that one", onclick: () => openPath(video) }) : "", el("div", { className: "acts" }, apart)];
+}
+/* In a folder with other videos, only the person knows whether a new file is the next version of one of them. */
+function follows(value, pick) {
+  if (info.history || !info.histories.length) return null;
+  const into = el("select", { ariaLabel: "This video is", onchange: () => pick(into.value) },
+    el("option", { value: "", textContent: "a separate video" }), ...info.histories.map(h => el("option", { value: h.key, textContent: `the next version of ${h.title}` })));
+  into.value = value;
+  return el("label", { className: "into" }, "This video is ", into);
+}
+/* From here on an assistant works on the file, so it is kept before the message is handed over. */
+async function copyRequest() {
+  const done = "Request copied. Paste it into your assistant (Ctrl+V).";
+  if (info.history) return copy(message(), done);
+  const path = info.path, into = nextOf.get(path) || null, safe = done + (isNew() && !into ? " Your original is safe." : " This video is kept as it is now.");
+  status("Keeping a copy of your video first…");
+  const text = act("api/version/keep", { into }).then(d => {
+    if (info.path !== path) throw new Error("another video was opened.");
+    info = d; render();
+    return message();
+  });
+  text.catch(() => {});
+  try {      // copying is only allowed right after a click, and a big video takes longer, so the clipboard gets the promise
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then(t => new Blob([t], { type: "text/plain" })) })]);
+    status(safe);
+  } catch {
+    try { await copy(await text, safe); } catch (e) { status("Nothing was copied: " + e.message); }
+  }
 }
 async function copy(text, msg) {
   try { await navigator.clipboard.writeText(text); status(msg); } catch { prompt("Copy this:", text); }
@@ -578,7 +625,7 @@ let sound = "v";      // which picture is heard: "v", "a" (the older one) or "" 
 function setSound() {
   if (!cmp && sound === "a") sound = "v";
   v.muted = sound !== "v"; a.muted = sound !== "a";
-  $("soundBtn").textContent = !sound ? "Sound off" : cmp ? `Sound: V${sound === "v" ? cmp.b : cmp.a}` : "Sound on";
+  $("soundBtn").textContent = !sound ? "Sound off" : cmp ? `Sound: ${named(ver(sound === "v" ? cmp.b : cmp.a))}` : "Sound on";
 }
 function nextSound() { const list = cmp ? ["v", "a", ""] : ["v", ""]; sound = list[(list.indexOf(sound) + 1) % list.length]; setSound(); }
 $("soundBtn").onclick = nextSound;
@@ -608,14 +655,14 @@ function renderCompare() {
   $("picA").hidden = !cmp || (how === "flip" && !flipped);
   $("slide").hidden = !cmp || how !== "wipe";
   $("tagB").hidden = !cmp && !old;
-  $("tagB").textContent = cmp ? "V" + cmp.b : old ? `Watching V${old.number}` : "";
+  $("tagB").textContent = cmp ? named(ver(cmp.b)) : old ? `Watching ${isFirst(old) ? "the original" : named(old)}` : "";
   $("picA").style.clipPath = cmp && how === "wipe" ? `inset(0 ${100 - wipe}% 0 0)` : "";
   $("wipeBar").style.left = wipe + "%";
   fit();
   if (!cmp) return;
-  $("tagA").textContent = "V" + cmp.a;
+  $("tagA").textContent = named(ver(cmp.a));
   for (const [s, n] of [[$("selA"), cmp.a], [$("selB"), cmp.b]]) {
-    s.replaceChildren(...[...all()].reverse().map(x => el("option", { value: x.number, textContent: `V${x.number}: ${x.summary}`.slice(0, 80) })));
+    s.replaceChildren(...[...all()].reverse().map(x => el("option", { value: x.number, textContent: titled(x).slice(0, 80) })));
     s.value = n;
   }
   for (const b of $("how").children) b.setAttribute("aria-pressed", b.dataset.how === how);
@@ -873,7 +920,7 @@ function closeSilence() { v.pause(); quiet = null; render(); }
 async function findSilences() {
   if (pendingAt !== null && ($("noteText").value.trim() || shapes.length)) return status("Save or cancel your note first.");
   cancelNote(); v.pause(); sel = null;
-  const mine = quiet = { path: info.path, stamp: info.stamp, heard: null, longer: 1, keep: new Set(), cutting: false, part: 0, skip: false, until: 0 };
+  const mine = quiet = { path: info.path, stamp: info.stamp, heard: null, longer: 1, keep: new Set(), cutting: false, part: 0, skip: false, until: 0, into: "" };
   render();
   const now = await call("api/silence/cut", { path: mine.path }).catch(() => null);
   if (quiet === mine && now?.state === "working") return followCut(mine);      // it was still cutting
@@ -887,12 +934,7 @@ async function findSilences() {
   } catch (e) { if (quiet !== mine) return; mine.heard = { why: e.message }; }
   drawSilence();
 }
-$("findSilences").onclick = () => { $("toolsMenu").hidePopover(); findSilences(); };
-$("toolsMenu").addEventListener("toggle", e => {
-  if (e.newState !== "open") return;
-  const r = $("toolsBtn").getBoundingClientRect();
-  $("toolsMenu").style.left = Math.min(r.left, innerWidth - $("toolsMenu").offsetWidth - 8) + "px"; $("toolsMenu").style.bottom = innerHeight - r.top + 6 + "px";
-});
+$("cutBtn").onclick = () => quiet ? closeSilence() : findSilences();
 
 function drawSound() {
   const wave = quiet.heard?.wave || [], lane = $("lane");
@@ -912,7 +954,7 @@ function silenceStory() {
   const title = t => el("h2", { textContent: t }), text = t => el("p", { className: "meta", role: "status", textContent: t });
   if (quiet.cutting) return [title("Cutting the silences"), text("Cutwillow is writing the shorter video. A long video takes a while; you can keep working."), free];
   if (!h) return [title("Listening for pauses"), text("A long video can take a minute."), free];
-  if (h.why) return [title("Find silences"), text(h.why)];
+  if (h.why) return [title("Cut silences"), text(h.why)];
   const pick = el("div", { className: "seg", role: "group", ariaLabel: "Look for pauses longer than" }, ...LONGER.map(([n, label]) => {
     const b = el("button", { textContent: label, onclick: () => { quiet.longer = n; quiet.skip = false; v.pause(); drawSilence(); [...$("story").querySelectorAll(".seg button")].find(x => x.textContent === label)?.focus(); } });
     b.setAttribute("aria-pressed", quiet.longer === n);
@@ -942,9 +984,14 @@ function silenceTray() {
     renderTray();
   }, { disabled: !n });
   const acts = el("div", { className: "acts" }, listen, close);
-  if (!x) return [el("p", { textContent: "Save this video as a version first, so you can always come back to it." }), gold("Save as version", () => $("saveVersionBtn").click()), acts];
+  const cut = number => gold(`${n === 1 ? "Cut the silence" : "Cut the silences"} and save as V${number}`, cutSilences, !n);
+  if (!x) {      // the video as it is now is kept first, by itself
+    const into = follows(quiet.into, key => { quiet.into = key; renderTray(); });
+    const first = (last?.number || info.histories.find(h => h.key === quiet.into)?.latest || 0) + 1;
+    return [into, el("p", { textContent: first === 1 && isNew() ? "Your original is kept first, so you can always go back." : `This video is kept as V${first} first, so you can always go back.` }), cut(first + 1), acts].filter(Boolean);
+  }
   if (x !== last) return [el("p", { textContent: `V${x.number} isn't the newest version. Bring it back first, then cut its silences.` }), gold(`Bring back V${x.number}`, () => bringBack(x)), acts];
-  return [el("p", { textContent: `V${x.number} stays exactly as it is.` }), gold(n === 1 ? `Cut it and save as V${x.number + 1}` : `Cut them and save as V${x.number + 1}`, cutSilences, !n), acts];
+  return [el("p", { textContent: `${isFirst(x) ? "Your original" : named(x)} stays exactly as it is.` }), cut(x.number + 1), acts];
 }
 function skipSilence() {
   if (!quiet) return;
@@ -956,7 +1003,7 @@ function skipSilence() {
 async function cutSilences() {
   const mine = quiet, list = cuts();
   v.pause(); mine.cutting = true; mine.skip = false; mine.part = 0; drawSilence();
-  try { await call("api/silence/cut", { path: mine.path }, { cuts: list, longer: mine.longer }); }
+  try { await call("api/silence/cut", { path: mine.path }, { cuts: list, longer: mine.longer, into: mine.into || null }); }
   catch (e) { mine.cutting = false; status(e.message); return quiet === mine && drawSilence(); }
   followCut(mine);
 }
@@ -971,11 +1018,11 @@ async function followCut(mine) {
     const here = quiet === mine;
     if (r.state === "working") { mine.part = r.part; const bar = here && $("request").querySelector("progress"); if (bar) bar.value = r.part; continue; }
     if (r.state === "done") {      // elsewhere in the window by now? Then the message about a new version says it.
-      if (here) { await openPath(r.video); const x = me(); if (x) status(`Saved as V${x.number}.`, { [`Compare with V${parent(x).number}`]: () => compareNew(x) }); }
+      if (here) { await openPath(r.video); const x = me(); if (x) status(`Saved as V${x.number}. ${isFirst(parent(x)) ? "Your original is safe." : `V${parent(x).number} is still there.`}`, { [`Compare with ${isFirst(parent(x)) ? "the original" : named(parent(x))}`]: () => compareNew(x) }); }
       return;
     }
-    if (r.state === "stopped") status("Stopped. Nothing was changed."); else status(r.why || "The silences couldn't be cut. Nothing was changed.");
-    if (here) { mine.cutting = false; if (mine.heard) drawSilence(); else findSilences(); }
+    if (r.state === "stopped") status("Stopped. No silences were cut."); else status(r.why || "The silences couldn't be cut. Nothing was changed.");
+    if (here) { mine.cutting = false; info = await call("api/open", { path: mine.path, refresh: 1 }).catch(() => info); if (quiet !== mine) return; render(); if (mine.heard) drawSilence(); else findSilences(); }
     return;
   }
 }
@@ -1279,7 +1326,7 @@ const STEPS = [
   { at: ["#mCompare", "#screen"], title: "Compare old and new", text: () => [para("Press Compare, then drag the line to see what changed.")],
     before: async () => { how = "wipe"; setCompare(true); go(1.5); slideDemo(); }, after: () => { if (cmp) return watch(me(), 4.4); } },
   { title: "You're ready", next: "Open my video", stay: "Stay with the sample", last: true,
-    text: () => [el("ol", {}, el("li", { textContent: "Open your video and save it as a version." }), el("li", { textContent: canTalk ? "Press T where something is wrong, and say it. Or N to type." : "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Help shows this tour again.")] },
+    text: () => [el("ol", {}, el("li", { textContent: "Open your video. Cutwillow keeps the original for you." }), el("li", { textContent: canTalk ? "Press T where something is wrong, and say it. Or N to type." : "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Help shows this tour again.")] },
 ];
 async function showDemo() { await startNote(); $("noteText").value = DEMO; shapes = [{ tool: "box", points: [[0.225, 0.75], [0.775, 0.91]] }]; showInk(); }
 let tourAt = -1, tourBack = null, tourBusy = false;
@@ -1563,14 +1610,14 @@ setInterval(async () => {
     if (JSON.stringify(d) === JSON.stringify(info)) return;
     const wasOld = old?.number;
     info = d;
-    if (d.stamp !== stamp) quiet = ruling = null;
+    if (d.stamp !== stamp) { quiet = ruling = null; if (!d.history) replaced.add(path); }
     if (wasOld) old = ver(wasOld) || null;
     if (cmp && !(ver(cmp.a) && ver(cmp.b))) cmp = null;
     render();
-    if (d.stamp !== stamp && !old && !cmp && pendingAt === null) { load(); status("The file changed, so it was loaded again."); }
+    if (d.stamp !== stamp && !old && !cmp && pendingAt === null) { load(); status(d.history ? "The file changed, so it was loaded again." : "Another program changed this file before Cutwillow made a copy. You see it as it is now."); }
     else if (before && all().length > before) {
       const x = all().at(-1);
-      status(`V${x.number} was just saved: ${x.summary}`, { "See it": () => watch(x, 0), [`Compare with V${parent(x).number}`]: () => compareNew(x) });
+      status(`V${x.number} was just saved: ${x.summary}`, { "See it": () => watch(x, 0), [`Compare with ${isFirst(parent(x)) ? "the original" : named(parent(x))}`]: () => compareNew(x) });
     } else {
       const f = d.videos.find(f => !had.has(f.path) && !all().some(x => x.file === f.name));
       if (f) status(`A new video is in this folder: ${f.name}`, { "Open it": () => openPath(f.path) });

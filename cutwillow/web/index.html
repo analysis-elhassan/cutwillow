@@ -36,10 +36,6 @@
   <p>When it opens, Cutwillow asks GitHub for the newest version. Nothing about your videos is sent, and nothing is downloaded or installed until you press the button.</p>
 </div>
 
-<div id="toolsMenu" popover>
-  <button id="findSilences"><b>Find silences</b><small>Shows the long pauses, and can cut them. Free, no AI used.</small></button>
-</div>
-
 <div id="empty">
   <h2>Tell your assistant exactly what to fix in a video</h2>
   <ol>
@@ -72,9 +68,12 @@
         <button data-tool="box" aria-pressed="false">Box</button><button data-tool="arrow" aria-pressed="false">Arrow</button><button data-tool="pen" aria-pressed="false">Pen</button><button id="undo" disabled title="Remove the last mark">Undo</button>
       </div>
     </div>
+    <div id="quick" role="group" aria-labelledby="quickName" hidden>
+      <b id="quickName">Quick edits</b><small>Free, on this computer</small>
+      <button class="line" id="cutBtn" aria-pressed="false" title="Shows the long pauses, and cuts the ones you choose"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 8v4M5 4v12M8 7v6M11 10h.01M14 10h.01M17 10h.01"/></svg>Cut silences</button>
+    </div>
     <div id="controls">
       <button id="playBtn"><svg viewBox="0 0 20 20" aria-hidden="true"><path id="playIcon" d=""/></svg><span id="playText">Play</span></button>
-      <button class="line" id="toolsBtn" popovertarget="toolsMenu" hidden>Tools</button>
       <button id="prevBtn" title="One frame back (,)">-1 frame</button>
       <button id="nextBtn" title="One frame forward (.)">+1 frame</button>
       <span id="time"><b>0:00.0</b> / 0:00.0</span>
@@ -139,7 +138,8 @@
     <label id="intoRow">This video is <select id="into"></select></label>
     <label>What was asked for? <textarea id="savePrompt" placeholder="Make the intro shorter. Leave it empty to use the notes you tick below."></textarea></label>
     <label>Short summary (optional) <input id="saveSummary" type="text"></label>
-    <label><input type="checkbox" id="keepProject"> Keep the project files too, so this version can be edited again</label>
+    <label><input type="checkbox" id="keepProject" aria-describedby="keepHint"> Also keep the files my AI assistant used to make this video</label>
+    <p id="keepHint" class="small">For a video you recorded yourself, leave this off.</p>
     <div id="projectRow" hidden>
       <p id="projectInfo" class="small"></p>
       <button class="line" type="button" id="projectPick">Choose another folder</button>

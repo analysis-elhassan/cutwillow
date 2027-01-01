@@ -522,6 +522,31 @@ class Server(Base):
         for ask, want in {"bytes=2-4": (206, b"234"), "bytes=-3": (206, b"789"), "bytes=-99": (206, b"0123456789"), "bytes=50-": (416, b"")}.items():
             self.assertEqual(self.ask("/media", path=v, headers={"Range": ask}), want)
 
+    def test_a_new_video_is_kept_once_before_a_request(self):
+        v = self.video("Rev 1.mp4")
+        self.assertIsNone(json.loads(self.ask("/api/open", path=v)[1])["history"])
+        for _ in range(2):
+            d = json.loads(self.ask("/api/version/keep", {}, path=v)[1])
+            self.assertEqual([(x["number"], x["summary"]) for x in d["history"]["versions"]], [(1, "Original")])
+        w = self.video("Rev 2.mp4", b"two")
+        d = json.loads(self.ask("/api/version/keep", {"into": "rev-1"}, path=w)[1])
+        self.assertEqual((d["history"]["key"], d["history"]["current"]), ("rev-1", 2))
+
+    def test_the_same_video_under_another_name(self):
+        v = self.video("Talk.mp4", b"one")
+        self.ask("/api/version/keep", {}, path=v)
+        opened = lambda p: json.loads(self.ask("/api/open", path=p)[1])["sameAs"]
+        self.assertIsNone(opened(v))
+        with mock.patch.object(history, "_contents", side_effect=AssertionError("read in full")):
+            self.assertIsNone(opened(self.video("Longer.mp4", b"another")))
+            self.assertIsNone(opened(self.video("As long.mp4", b"two")))
+        w = self.video("Talk copy.mp4", b"one")
+        same = opened(w)
+        self.assertEqual((same["title"], same["number"], same["video"]), ("Talk", 1, v))
+        os.remove(v)
+        self.assertEqual((opened(w)["name"], opened(w)["video"]), ("Talk.mp4", None))
+        self.assertIsNone(json.loads(self.ask("/api/version/keep", {}, path=w)[1])["sameAs"])      # kept as a separate video
+
     def test_review_loop(self):
         v = self.video("Rev 1.mp4")
         self.assertEqual(self.ask("/api/version/save", {"new": True, "prompts": [""]}, path=v)[0], 200)
@@ -903,7 +928,7 @@ class Silences(Base):
         self.assertAlmostEqual(files.probe(made)["duration"], 8 - 2.15, delta=0.1)
         self.near(silence.find(made)["pauses"], [(2.25, 2.85), (4.85, 5.85)])      # sound is where it should be
         last = history.versions(self.dir, "talk")[-1]
-        self.assertEqual((last["number"], last["prompts"], last["summary"]), (2, ["Cut the silences longer than 1 second"], "2 silences cut"))
+        self.assertEqual((last["number"], last["prompts"], last["summary"]), (2, ["Cut the silences longer than 1 second"], "Silences cut"))
         self.assertAlmostEqual(sum(e["shift"] for e in last["edits"]), -2.15, delta=0.05)
         self.assertEqual([x[:2] for x in history.taken_out(made)], [(2, 1)])
         self.assertEqual(check.Queue().ask(self.dir, "talk", 2), {"state": "none"})      # our own work is not checked as an assistant's
@@ -917,6 +942,21 @@ class Silences(Base):
             f.write(b"by an assistant")
         history.save(again, prompts=["brighter"])
         self.assertEqual(history.taken_out(again), [])
+
+    def test_the_original_is_kept_first(self):
+        other = self.video("Other.mp4")
+        history.save(other, new=True)
+        v = self.film([(1, 3), (5, 7)])
+        before = self.bytes(v)
+        made = silence.cut(v, [[3.2, 4.8]])      # never saved: a video of its own, although another one has versions here
+        h = history.lookup(made)
+        self.assertEqual((h["key"], h["current"], [x["file"] for x in h["versions"]]), ("talk", 2, ["Talk.mp4", "Talk - no silences.mp4"]))
+        self.assertEqual([x["summary"] for x in h["versions"]], ["Original", "Silences cut"])
+        self.assertEqual(self.bytes(history.object_path(self.dir, h["versions"][0]["sha256"])), before)
+        self.film([(1, 2), (5, 7)], name=os.path.basename(made))      # changed since it was saved
+        self.assertEqual(history.lookup(silence.cut(made, [[3, 4.8]]))["current"], 4)
+        w = self.film([(1, 3), (5, 7)], name="Other 2.mp4")
+        self.assertEqual(history.lookup(silence.cut(w, [[3, 4.8]], into="other"))["current"], 3)
 
     def test_picture_and_sound_stay_together_after_many_cuts(self):
         flash = "color=black:s=160x90:r=30,drawbox=c=white:t=fill:enable='gte(mod(t,0.5),0.25)'"
@@ -946,8 +986,10 @@ class Silences(Base):
 
     def test_what_cannot_be_cut_changes_nothing(self):
         v = self.film([(1, 3), (5, 7)])
-        with self.assertRaisesRegex(AppError, "as a version first"):
-            silence.cut(v, [[3, 5]])
+        for bad in ([], [[0, 8]]):
+            with self.assertRaises(AppError):
+                silence.cut(v, bad)
+        self.assertEqual(history.videos(self.dir), [])
         history.save(v, new=True)
         for cuts, why in (([], "at least one"), ([[0, 8]], "Almost nothing"), ([[float("nan"), 2]], "can't be read")):
             with self.assertRaisesRegex(AppError, why):
