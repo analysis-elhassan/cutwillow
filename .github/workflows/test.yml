@@ -18,3 +18,16 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python packaging/get_ffmpeg.py
       - run: python -m unittest discover -s tests -v
+      - name: Temporary, try the ways to write a video
+        if: matrix.python == '3.13'
+        shell: bash
+        run: |
+          F=cutwillow/ffmpeg/ffmpeg.exe
+          $F -v error -f lavfi -i "testsrc2=s=1920x1080:r=30,noise=alls=6:allf=t" -t 10 -c:v libsvtav1 -crf 8 -preset 10 -pix_fmt yuv420p src.mkv
+          ls -l src.mkv
+          t() { n="$*"; s=$(date +%s%N); $F -v error -y -i src.mkv -pix_fmt yuv420p -c:v "$@" o.mp4 && e=$(( ($(date +%s%N)-s)/1000000 )) && echo "RESULT $n | ${e}ms | $(stat -c %s o.mp4) | $($F -hide_banner -i o.mp4 -i src.mkv -lavfi ssim -f null - 2>&1 | grep -o 'All:.*')" || echo "RESULT $n | FAILED"; }
+          for q in 70 85 95; do t h264_mf -rate_control quality -quality $q; done
+          t h264_mf -b:v 20M
+          t libopenh264 -rc_mode quality -qmin 10 -qmax 24
+          t libopenh264 -rc_mode off -b:v 20M
+          python -c "from cutwillow import silence; print('RESULT picks', silence._encoder('src.mkv'))"

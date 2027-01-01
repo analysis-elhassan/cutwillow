@@ -35,6 +35,10 @@
   <p>When it opens, Cutwillow asks GitHub for the newest version. Nothing about your videos is sent, and nothing installs by itself.</p>
 </div>
 
+<div id="toolsMenu" popover>
+  <button id="findSilences"><b>Find silences</b><small>Shows the long pauses, and can cut them. Free, no AI used.</small></button>
+</div>
+
 <div id="empty">
   <h2>Tell your assistant exactly what to fix in a video</h2>
   <ol>
@@ -69,6 +73,7 @@
     </div>
     <div id="controls">
       <button id="playBtn"><svg viewBox="0 0 20 20" aria-hidden="true"><path id="playIcon" d=""/></svg><span id="playText">Play</span></button>
+      <button class="line" id="toolsBtn" popovertarget="toolsMenu" hidden>Tools</button>
       <button id="prevBtn" title="One frame back (,)">-1 frame</button>
       <button id="nextBtn" title="One frame forward (.)">+1 frame</button>
       <span id="time"><b>0:00.0</b> / 0:00.0</span>

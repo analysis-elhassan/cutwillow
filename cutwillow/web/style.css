@@ -129,6 +129,25 @@ select { background:var(--panel); border:1px solid var(--line); border-radius:8p
 #head { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:var(--text); pointer-events:none; }
 #head::before { content:""; position:absolute; top:0; left:-5px; border:6px solid transparent; border-top-color:var(--text); }
 
+/* find silences */
+#toolsMenu { position:fixed; inset:auto; margin:0; width:min(300px,calc(100vw - 16px)); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:6px; box-shadow:0 16px 40px rgba(0,0,0,.5); }
+#toolsMenu button { display:block; width:100%; text-align:left; white-space:normal; line-height:1.35; padding:9px 12px; }
+#toolsMenu b { font-weight:600; font-size:15px; }
+#toolsMenu small { display:block; color:var(--soft); font-size:13px; }
+#lane svg { position:absolute; inset:0; width:100%; height:100%; }
+#lane svg path { fill:none; stroke:var(--leaf); stroke-width:.6; }
+.gap { position:absolute; top:0; bottom:0; min-height:0; padding:0; background:rgba(255,143,120,.28); border:1.5px solid var(--cut); border-radius:5px; }
+.gap:hover { background:rgba(255,143,120,.5); }
+.free { display:inline-block; border:1px solid var(--leaf); color:var(--leaf); border-radius:6px; padding:1px 8px; font-size:13px; margin-top:8px; }
+#story .seg { width:max-content; max-width:100%; }
+.sil { display:flex; align-items:center; gap:8px; }
+.sil label { flex:1; display:flex; align-items:center; gap:10px; padding:9px 6px; cursor:pointer; }
+.sil input { width:18px; height:18px; flex:none; margin:0; accent-color:var(--cut); }
+.sil time { flex:0 0 40px; color:var(--cut); font-variant-numeric:tabular-nums; }
+.sil:has(input:not(:checked)) :is(time,span) { color:var(--soft); }
+#tray progress { width:100%; height:10px; accent-color:var(--leaf); margin-bottom:10px; }
+#tray .gold + .acts { margin-top:8px; }
+
 /* story */
 #side { border-left:1px solid var(--line); display:flex; flex-direction:column; }
 #story { flex:1; overflow:auto; padding:14px 16px; overflow-wrap:anywhere; }

@@ -1,6 +1,6 @@
 """Fetch FFmpeg into cutwillow/ffmpeg: python packaging/get_ffmpeg.py
 
-It compares versions and reads the length and frame rate of videos. This is an unchanged LGPL build (no GPL parts), run
+It compares versions, finds and cuts silences, and reads the length and frame rate of videos. This is an unchanged LGPL build (no GPL parts), run
 as a separate program. It is too big for the repository, so it is fetched once and checked against a known hash.
 With --source it also fetches FFmpeg's matching source code into dist, which goes next to the installer in a release."""
 import io, os, sys, urllib.request, zipfile

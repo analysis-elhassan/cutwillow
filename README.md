@@ -23,7 +23,7 @@ A willow can grow a whole new tree from one cutting. Your video can grow from an
 
 <p align="center"><img src="assets/screenshot.jpg" alt="The Cutwillow window: versions as a tree on the left, the video with its changes and notes in the middle, and what was asked on the right" width="860"></p>
 
-Cutwillow doesn't cut video itself. Your assistant makes the edit; Cutwillow carries your feedback and remembers the results.
+Your assistant makes the creative edits; Cutwillow carries your feedback and remembers the results. The one thing it cuts itself is long silences, when you ask for it.
 
 > **Early release.** It has been tested on Windows 11 with short clips and a real seven-minute video, and on Linux with a made-up one-hour video. 4K hasn't been tested. Keep your own copy of anything you can't lose.
 
@@ -93,6 +93,10 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 | `library` | Lists saved requests and templates; also `add`, `use` and `remove` |
 | `setup "folder"` | Teaches the assistants in a project to save versions |
 | `verify "folder"` | Checks that every saved copy is intact |
+
+### Cutting silences
+
+**Tools**, then **Find silences**, shows the pauses longer than half a second, one second or two. Untick the ones you want to keep, and play the result before you decide. Cutwillow then writes a new file and saves it as the next version; the video you had doesn't change. It needs no AI and works on your computer. The whole video is written again, so a long one takes a while, and only its first sound track is kept. A pause with other sound in it, such as loud traffic, isn't found.
 
 ### What the check can and can't tell
 

@@ -16,6 +16,7 @@ NOISE = 6.0           # how far the sound of an empty room goes up and down
 SHORTEST = 0.5        # seconds; shorter pauses are part of talking
 WAVE = 1200           # bars in the picture of the sound
 LEAST_CUT = 0.1
+LONG = 20000          # letters; a command in Windows has room for 32,000
 ENCODERS = (("h264_mf", "-rate_control", "quality", "-quality", "85"),      # part of Windows
             ("libx264", "-crf", "18", "-preset", "veryfast"),               # not in the FFmpeg that comes with the app
             ("libopenh264", "-rc_mode", "quality", "-qmin", "10", "-qmax", "24"))
@@ -98,12 +99,22 @@ def _clean(cuts, length, fps):
     return out
 
 
+def _by_time(t, edges, values):
+    """values[0] before the first edge, values[1] after it, and so on. Written as a tree: FFmpeg can't read a sum of more than about 100 parts."""
+    if not edges:
+        return values[0]
+    m = len(edges) // 2
+    return f"if(lt({t},{edges[m]:.5f}),{_by_time(t, edges[:m], values[:m + 1])},{_by_time(t, edges[m + 1:], values[m + 1:])})"
+
+
 def _graph(cuts, sound):
-    inside = lambda t: "+".join(f"gte({t},{a:.5f})*lt({t},{b:.5f})" for a, b in cuts)
-    gone = "+".join(f"gte(T,{b:.5f})*{b - a:.5f}" for a, b in cuts)
-    see = f"[0:V:0]setpts=PTS-STARTPTS,select='not({inside('t')})',setpts='PTS-({gone})/TB',scale='trunc(iw/2)*2:trunc(ih/2)*2',format=yuv420p[v]"
+    keep = _by_time("t", [x for c in cuts for x in c], ["1", "0"] * len(cuts) + ["1"])
+    gone, ends = [0.0], [b for _, b in cuts]
+    for a, b in cuts:
+        gone.append(gone[-1] + b - a)
+    see = f"[0:V:0]setpts=PTS-STARTPTS,select='{keep}',setpts='PTS-({_by_time('T', ends, [f'{x:.5f}' for x in gone])})/TB',scale='trunc(iw/2)*2:trunc(ih/2)*2',format=yuv420p[v]"
     # Pieces of 64 samples, about a thousandth of a second: with larger ones, many cuts would add up to a visible delay.
-    hear = f";[0:a:0]aresample=async=1:first_pts=0,asetnsamples=n=64:p=0,aselect='not({inside('t')})',asetpts=N/SR/TB,asetnsamples=n=1024:p=0[a]"
+    hear = f";[0:a:0]aresample=async=1:first_pts=0,asetnsamples=n=64:p=0,aselect='{keep}',asetpts=N/SR/TB,asetnsamples=n=1024:p=0[a]"
     return see + (hear if sound else "")
 
 
@@ -121,7 +132,7 @@ def _write(path, cuts, length, sound, to, job):
     """Write the shorter video. job.part goes from 0 to 1; job.stop ends it."""
     graph, left = _graph(cuts, sound), length - sum(b - a for a, b in cuts)
     with tempfile.TemporaryDirectory() as tmp, open(os.path.join(tmp, "said"), "w+b") as said:
-        if len(graph) > 20000:      # too long for a command in Windows
+        if len(graph) > LONG:
             with open(os.path.join(tmp, "graph"), "w") as f:
                 f.write(graph)
             graph = ["-/filter_complex", os.path.join(tmp, "graph")]

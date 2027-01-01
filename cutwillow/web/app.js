@@ -271,6 +271,7 @@ $("focusBtn").onclick = togglePanels;
 
 /* ---------- drawing the page ---------- */
 function render() {
+  $("toolsBtn").hidden = !info.tools || !canWrite();
   renderTop(); renderTree(); renderCompare(); renderStrip(); renderStory(); renderTray(); showInk(); askChecks();
 }
 
@@ -357,10 +358,13 @@ async function thumbnail(src) {
 const length = () => v.duration || me()?.duration || 0;
 const share = t => length() ? Math.min(100, Math.max(0, t / length() * 100)) : 0;
 function renderStrip() {
+  $("labC").textContent = quiet ? "Sound" : "Changed";
   const d = length(), list = changes(), placed = list.filter(e => e.start !== undefined).sort((p, q) => p.start - q.start), wide = $("lane").clientWidth || 600;
   const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600].find(s => d / s <= Math.max(3, wide / 70)) || 7200;
   $("ruler").replaceChildren(...Array.from({ length: d ? Math.ceil(d / step) : 0 }, (_, i) => { const m = el("i", { textContent: short(i * step) }); m.style.left = share(i * step) + "%"; return m; }));
-  const ends = [], least = Math.min(1, 92 / wide) * d;      // wide enough to read a word or two
+  if (quiet) { drawSound(); return tick(); }
+  const many = placed.filter(e => e.by.tool).length > 8;
+  const ends = [], least = Math.min(1, (many ? 8 : 92) / wide) * d;      // wide enough to read a word or two
   $("lane").replaceChildren(...(d ? placed : []).map(e => {
     const from = Math.min(e.start, Math.max(0, d - least)), to = Math.min(d, Math.max(e.end, from + least));
     let r = ends.findIndex(x => x <= from + 1e-6);
@@ -392,7 +396,7 @@ new ResizeObserver(() => { if (info && $("rows").clientWidth !== stripWidth) { s
 
 /* ---------- the story: what was asked, what changed, what is still open ---------- */
 function changeRow(e) {
-  if (cmp) return changeLine(e);
+  if (cmp || e.by.tool) return changeLine(e);
   if (e.extra) return el("div", { className: "cr" }, changeLine(e), el("button", { className: "u", textContent: "Look", title: "Compare this moment with the version before", ariaLabel: `Look: ${e.label} at ${short(e.start ?? 0)}`, onclick: () => look(e) }));
   if (!canWrite()) return changeLine(e);
   const b = el("button", { className: "u", textContent: e.undo ? "Keep it" : "Undo", title: e.undo ? "" : "Asks your assistant to undo only this change", onclick: () => setMark(e.by, { undo: e.undo ? e.by.undo.filter(i => i !== e.i) : [...e.by.undo, e.i] }) });
@@ -431,6 +435,7 @@ function noteRow(n) {
 function renderStory() {
   const x = me(), h = info.history, list = changes(), notes = myNotes(), out = [];
   const head = t => out.push(el("h3", { textContent: t }));
+  if (quiet) return $("story").replaceChildren(...silenceStory());
   if (cmp) {
     const o = ver(cmp.a), left = between(o, x).up, diff = x.duration && o.duration ? Math.round((x.duration - o.duration) * 10) / 10 : null;
     out.push(el("h2", { textContent: `V${o.number} to V${x.number}` }), el("p", { className: "meta", textContent: count(list.filter(e => !e.extra).length, "change") + (diff === null ? "" : diff ? `, ${count(Math.abs(diff), "second")} ${diff < 0 ? "shorter" : "longer"}` : ", same length") }));
@@ -448,7 +453,8 @@ function renderStory() {
     out.push(...y.prompts.map(p => el("p", { className: "ask", textContent: p })));
   }
   const busy = (cmp ? between(ver(cmp.a), x).down : x ? [x] : []).map(y => checks.get(checkId(y))), more = busy.reduce((s, c) => s + (c?.more || 0), 0);
-  if (list.length) { head("What changed"); out.push(...list.filter(e => e.start === undefined).map(changeRow), ...list.filter(e => e.start !== undefined).sort((p, q) => p.start - q.start).map(changeRow)); }
+  if (!cmp && x?.tool && list.length > 8) out.push(el("h3", { textContent: "What changed" }), el("details", {}, el("summary", { textContent: `See all ${list.length} cuts` }), ...list.map(changeRow)));
+  else if (list.length) { head("What changed"); out.push(...list.filter(e => e.start === undefined).map(changeRow), ...list.filter(e => e.start !== undefined).sort((p, q) => p.start - q.start).map(changeRow)); }
   if (busy.some(c => c?.state === "working")) out.push(el("p", { className: "meta", role: "status", textContent: "Checking this list against the video. A long video takes a few minutes; you can keep working." }));
   else if (busy.some(c => c?.state === "failed")) out.push(el("p", { className: "meta", textContent: busy.find(c => c?.state === "failed").why }));
   if (more) out.push(el("p", { className: "meta", textContent: `And ${more} more places that weren't mentioned.` }));
@@ -483,7 +489,7 @@ function message() {
   const open = openNotes(), h = info.history, x = me(), failed = all().filter(y => y.mark === "bad" && y.why && y !== x);
   return `Please make a new version of "${info.name}" in "${info.folder}"${x ? ` (V${x.number} of ${h.title})` : ""}.
 ${open.length ? `Apply ${open.length === 1 ? "this open note" : `these ${open.length} open notes`}. Stills are in "${info.notesFolder}".\n` : ""}${open.map(n => `- ${fmt(n.at)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}${n.own ? "" : ` (written on V${n.version} at ${fmt(n.seconds)})`}${n.drawing ? " (I drew on the still to show where)" : ""}\n`).join("")}${undone().map(e => `- Undo only this change: ${e.text}\n`).join("")}Keep everything else exactly as it is.
-${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}
+${(h?.takenOut || []).map(t => `V${t.number} is V${t.from} with silences cut by Cutwillow, and they must stay out. Work from this file, or cut these parts of V${t.from} again after rendering: ${t.cuts.map(([p, q]) => `${fmt(p)}-${fmt(q)}`).join(", ")}\n`).join("")}${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}
 Render to a new file in the same folder and don't overwrite the original. Then keep it as a version with Cutwillow.
 Run this first for the exact commands (in PowerShell, put & in front): ${info.command} guide
 ${h ? `This video's history key is "${h.key}".` : "This video has no history yet, so save the original first with --new."}`;
@@ -491,6 +497,7 @@ ${h ? `This video's history key is "${h.key}".` : "This video has no history yet
 function renderTray() {
   const n = openNotes().length, u = undone().length, x = me();
   $("compose").hidden = pendingAt === null; $("request").hidden = pendingAt !== null;
+  if (quiet && pendingAt === null) return void $("request").replaceChildren(...silenceTray());
   if (old) return void $("request").replaceChildren(el("p", { textContent: `V${x.number} is only in the history now. Bring it back to write notes on it or work from it.` }), el("button", { className: "gold wide", textContent: "Bring back V" + x.number, onclick: () => bringBack(x) }));
   if (cmp) return void $("request").replaceChildren(el("p", { textContent: `Press N to write a note on V${x.number} at this moment.` }));
   const next = el("b", { textContent: "Next: " });
@@ -514,6 +521,7 @@ function tick() {
 }
 function run() {      // while playing: a smooth playhead, and the older picture kept in step
   if (v.paused) return;
+  skipSilence();
   tick(); if (cmp) follow();
   requestAnimationFrame(run);
 }
@@ -636,6 +644,7 @@ async function startNote() {
   if (old) return status(`V${old.number} is only in the history now. Bring it back to write notes on it.`);
   v.pause();
   sel = null;
+  if (quiet) { quiet = null; render(); }
   if (pendingAt === null) pendingAt = v.currentTime;
   else if (!shapes.length) pendingAt = v.currentTime;      // a drawing belongs to the frame it was made on
   $("noteAt").textContent = fmt(pendingAt);
@@ -643,7 +652,7 @@ async function startNote() {
   if (!tool) setTool(lastTool);
   $("noteText").focus({ preventScroll: true });
 }
-function cancelNote() { stopTalk(false); pendingAt = null; $("noteText").value = ""; shapes = []; setTool(null); if (info) renderTray(); }
+function cancelNote() { quiet = null; stopTalk(false); pendingAt = null; $("noteText").value = ""; shapes = []; setTool(null); if (info) renderTray(); }
 
 async function grabFrame() {
   if (!v.videoWidth) return null;
@@ -821,6 +830,127 @@ ink.onpointerup = () => {
 ink.onpointercancel = () => { live = null; showInk(); };
 for (const x of ["seeked", "play", "pause", "loadedmetadata"]) v.addEventListener(x, showInk);
 new ResizeObserver(showInk).observe(v);
+
+/* ---------- find silences: free, without AI ---------- */
+let quiet = null;      // while it is open: { path, heard, longer, keep, cutting, part, skip, until }
+const LONGER = [[0.5, "Half a second"], [1, "1 second"], [2, "2 seconds"]];
+const pauses = () => (quiet.heard?.pauses || []).filter(([p, q]) => q - p >= quiet.longer);
+/* What goes: a little of the pause stays next to the words. At the very start and end there are none on one side. */
+function cuts() {
+  const stay = quiet.longer < 1 ? 0.15 : 0.25, end = quiet.heard?.duration;
+  return pauses().filter(([p]) => !quiet.keep.has(p)).map(([p, q]) => [p ? p + stay : 0, q < end ? q - stay : end]);
+}
+const drawSilence = () => { renderStrip(); renderStory(); renderTray(); };
+function closeSilence() { v.pause(); quiet = null; render(); }
+async function findSilences() {
+  if (pendingAt !== null && ($("noteText").value.trim() || shapes.length)) return status("Save or cancel your note first.");
+  cancelNote(); v.pause(); sel = null;
+  const mine = quiet = { path: info.path, stamp: info.stamp, heard: null, longer: 1, keep: new Set(), cutting: false, part: 0, skip: false, until: 0 };
+  render();
+  const now = await call("api/silence/cut", { path: mine.path }).catch(() => null);
+  if (quiet === mine && now?.state === "working") return followCut(mine);      // it was still cutting
+  try {
+    for (;;) {
+      const r = await call("api/silence", { path: mine.path });
+      if (quiet !== mine) return;
+      if (r.state !== "working") { mine.heard = r; break; }
+      await new Promise(done => setTimeout(done, 400));
+    }
+  } catch (e) { if (quiet !== mine) return; mine.heard = { why: e.message }; }
+  drawSilence();
+}
+$("findSilences").onclick = () => { $("toolsMenu").hidePopover(); findSilences(); };
+$("toolsMenu").addEventListener("toggle", e => {
+  if (e.newState !== "open") return;
+  const r = $("toolsBtn").getBoundingClientRect();
+  $("toolsMenu").style.left = Math.min(r.left, innerWidth - $("toolsMenu").offsetWidth - 8) + "px"; $("toolsMenu").style.bottom = innerHeight - r.top + 6 + "px";
+});
+
+function drawSound() {
+  const wave = quiet.heard?.wave || [], lane = $("lane");
+  lane.style.height = $("labC").style.height = "64px";
+  lane.replaceChildren();
+  if (!wave.length) { lane.append(el("span", { textContent: quiet.heard || quiet.cutting ? "" : "Listening…" })); return; }
+  const s = svg("svg", { viewBox: `0 0 ${wave.length} 100`, preserveAspectRatio: "none", "aria-hidden": "true" });
+  s.append(svg("path", { d: wave.map((h, i) => `M${i + 0.5} ${50 - Math.max(1, h * 46)}V${50 + Math.max(1, h * 46)}`).join("") }));
+  lane.append(s, ...cuts().map(([p, q]) => {
+    const b = el("button", { className: "gap", title: `${fmt(p)} to ${fmt(q)} will be cut`, onclick: () => go(p) });
+    b.ariaLabel = b.title; b.style.left = share(p) + "%"; b.style.width = share(q) - share(p) + "%";
+    return b;
+  }));
+}
+function silenceStory() {
+  const h = quiet.heard, list = h ? pauses() : [], gone = cuts().reduce((s, [p, q]) => s + q - p, 0), free = el("span", { className: "free", textContent: "Free, no AI used" });
+  const title = t => el("h2", { textContent: t }), text = t => el("p", { className: "meta", role: "status", textContent: t });
+  if (quiet.cutting) return [title("Cutting the silences"), text("Cutwillow is writing the shorter video. A long video takes a while; you can keep working."), free];
+  if (!h) return [title("Listening for pauses"), text("A long video can take a minute."), free];
+  if (h.why) return [title("Find silences"), text(h.why)];
+  const pick = el("div", { className: "seg", role: "group", ariaLabel: "Look for pauses longer than" }, ...LONGER.map(([n, label]) => {
+    const b = el("button", { textContent: label, onclick: () => { quiet.longer = n; quiet.skip = false; v.pause(); drawSilence(); [...$("story").querySelectorAll(".seg button")].find(x => x.textContent === label)?.focus(); } });
+    b.setAttribute("aria-pressed", quiet.longer === n);
+    return b;
+  }));
+  return [title(list.length ? `${count(list.length, "silence")} found` : "No long silences"),
+    text(!list.length ? "There is no pause this long. Try a shorter one." : gone ? `The video goes from ${short(h.duration)} to ${short(h.duration - gone)}. A little of each pause stays next to the words, so the speech sounds natural.` : "Every pause is kept, so nothing would be cut."),
+    free, el("h3", { textContent: "Look for pauses longer than" }), pick, list.length ? el("h3", { textContent: "Untick a pause to keep it" }) : null,
+    ...list.map(([p, q]) => {
+      const box = el("input", { type: "checkbox", checked: !quiet.keep.has(p), onchange: () => { if (box.checked) quiet.keep.delete(p); else quiet.keep.add(p); const top = $("story").scrollTop; drawSilence(); $("story").scrollTop = top; $("story").querySelector(`[data-at="${p}"]`)?.focus(); } });
+      box.dataset.at = p;
+      const what = p < 0.05 ? "At the start" : q >= h.duration ? "At the end" : "Pause";
+      return el("div", { className: "sil" }, el("label", {}, box, el("time", { textContent: short(p) }), el("span", { textContent: `${what}, ${(q - p).toFixed(1)} seconds` })),
+        line("Play", () => { quiet.skip = false; quiet.until = Math.min(h.duration, q + 1); seek(Math.max(0, p - 1)); v.play().catch(() => {}); renderTray(); }, { ariaLabel: `Play the pause at ${short(p)}` }));
+    })].filter(Boolean);
+}
+function silenceTray() {
+  const x = ver(info.history?.current), last = all().at(-1), n = quiet.heard && !quiet.heard.why ? cuts().length : 0, close = el("button", { textContent: "Cancel", onclick: closeSilence });
+  const gold = (text, onclick, off = false) => el("button", { className: "gold wide", textContent: text, onclick, disabled: off });
+  if (quiet.cutting) {
+    const bar = el("progress", { max: 1, value: quiet.part, ariaLabel: "How much is done" });
+    return [el("p", { textContent: "The video you have stays exactly as it is." }), bar, el("div", { className: "acts" }, line("Stop", () => act("api/silence/stop", {}).catch(e => status(e.message))))];
+  }
+  if (!quiet.heard || quiet.heard.why || !pauses().length) { close.textContent = "Close"; return [el("div", { className: "acts" }, close)]; }
+  const listen = line(quiet.skip ? "Stop playing" : "Play it without the silences", () => {
+    if (quiet.skip) { quiet.skip = false; v.pause(); } else { quiet.skip = true; quiet.until = 0; seek(0); v.play().catch(() => {}); }
+    renderTray();
+  }, { disabled: !n });
+  const acts = el("div", { className: "acts" }, listen, close);
+  if (!x) return [el("p", { textContent: "Save this video as a version first, so you can always come back to it." }), gold("Save as version", () => $("saveVersionBtn").click()), acts];
+  if (x !== last) return [el("p", { textContent: `V${x.number} isn't the newest version. Bring it back first, then cut its silences.` }), gold(`Bring back V${x.number}`, () => bringBack(x)), acts];
+  return [el("p", { textContent: `V${x.number} stays exactly as it is.` }), gold(n === 1 ? `Cut it and save as V${x.number + 1}` : `Cut them and save as V${x.number + 1}`, cutSilences, !n), acts];
+}
+function skipSilence() {
+  if (!quiet) return;
+  if (quiet.until && v.currentTime >= quiet.until) { quiet.until = 0; return v.pause(); }
+  const gap = quiet.skip && cuts().find(([p, q]) => v.currentTime >= p && v.currentTime < q - 0.02);
+  if (!gap || v.seeking) return;
+  if (gap[1] >= v.duration - 0.05) { quiet.skip = false; v.pause(); renderTray(); } else seek(gap[1]);
+}
+async function cutSilences() {
+  const mine = quiet, list = cuts();
+  v.pause(); mine.cutting = true; mine.skip = false; mine.part = 0; drawSilence();
+  try { await call("api/silence/cut", { path: mine.path }, { cuts: list, longer: mine.longer }); }
+  catch (e) { mine.cutting = false; status(e.message); return quiet === mine && drawSilence(); }
+  followCut(mine);
+}
+async function followCut(mine) {
+  if (!mine.cutting) { mine.cutting = true; drawSilence(); }
+  let lost = 0;
+  for (;;) {
+    await new Promise(done => setTimeout(done, 500));
+    let r;
+    try { r = await call("api/silence/cut", { path: mine.path }); lost = 0; }
+    catch (e) { if (++lost < 10) continue; r = { state: "failed", why: e.message }; }
+    const here = quiet === mine;
+    if (r.state === "working") { mine.part = r.part; const bar = here && $("request").querySelector("progress"); if (bar) bar.value = r.part; continue; }
+    if (r.state === "done") {      // elsewhere in the window by now? Then the message about a new version says it.
+      if (here) { await openPath(r.video); const x = me(); if (x) status(`Saved as V${x.number}.`, { [`Compare with V${parent(x).number}`]: () => compareNew(x) }); }
+      return;
+    }
+    if (r.state === "stopped") status("Stopped. Nothing was changed."); else status(r.why || "The silences couldn't be cut. Nothing was changed.");
+    if (here) { mine.cutting = false; if (mine.heard) drawSilence(); else findSilences(); }
+    return;
+  }
+}
 
 /* ---------- saving, going back, branches ---------- */
 $("saveVersionBtn").onclick = () => {
@@ -1194,6 +1324,7 @@ document.addEventListener("keydown", e => {
   if (!info || e.ctrlKey || e.altKey || e.metaKey) return;
   if (k === "escape" && talk) { stopTalk(false); return $("noteText").focus(); }      // only the recording goes, not the note
   if (k === "escape" && pendingAt !== null) return cancelNote();
+  if (k === "escape" && quiet) return closeSilence();
   if (e.target.type === "range" && k.startsWith("arrow")) return;      // the slider moves
   const does = { n: startNote, t: () => talk ? stopTalk() : startTalk(), d: () => draw(lastTool), f: togglePanels, x: flip, m: nextSound, " ": toggle, arrowleft: () => jump(-5), arrowright: () => jump(5),
     ",": () => step(-1), ".": () => step(1) }[k];
@@ -1211,6 +1342,7 @@ setInterval(async () => {
     if (JSON.stringify(d) === JSON.stringify(info)) return;
     const wasOld = old?.number;
     info = d;
+    if (d.stamp !== stamp) quiet = null;
     if (wasOld) old = ver(wasOld) || null;
     if (cmp && !(ver(cmp.a) && ver(cmp.b))) cmp = null;
     render();
