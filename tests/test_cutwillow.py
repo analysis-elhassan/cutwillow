@@ -2,7 +2,7 @@
 import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cutwillow import check, cli, files, history, library, notes, project, server, setup, silence, talk, update
+from cutwillow import check, cli, files, history, library, notes, project, rules, server, setup, silence, talk, update
 from cutwillow.files import AppError
 
 
@@ -163,6 +163,20 @@ class History(Base):
         os.remove(a)
         self.assertEqual({n["id"] for n in history.carried(c)}, {two, three})
 
+    def test_undo_a_change_from_an_earlier_version(self):
+        for i, change in enumerate([[], ["0:00 cut 3s: first sentence"], ["0:00-0:13 captions"]]):
+            last = self.video(f"Cut {i}.mp4", b"%d" % i)
+            history.save(last, ["x"], changes=change, video="cut" if i else None, new=not i, title="Cut" if not i else None)
+        history.mark(self.dir, "cut", 3, earlier=[[2, 0], [2, 0], [2, 5], [3, 0], [9, 0], "x", [2]])
+        self.assertEqual(history.marks(self.dir, "cut"), {3: {"mark": None, "why": "", "undo": [], "earlier": [[2, 0]]}})
+        self.assertEqual(history.wishes(last)[0], ["0:00 cut 3s: first sentence (from V2, with the time it had there)"])
+        new = self.video("Cut 3.mp4", b"3")
+        history.save(new, ["x"], changes=["0:00 added 3s: first sentence"], video="cut")
+        self.assertEqual(history.wishes(new)[0], [])      # done: it isn't asked again
+        back, _ = history.restore(self.dir, "cut", 1)
+        history.mark(self.dir, "cut", 5, earlier=[[2, 0]])      # V2 is no longer part of this one
+        self.assertEqual(history.wishes(back)[0], [])
+
     def test_marks_and_undo_requests(self):
         a = self.video("Cut.mp4")
         history.save(a)
@@ -171,7 +185,7 @@ class History(Base):
         history.mark(self.dir, "cut", 1, "best")
         history.mark(self.dir, "cut", 1, "bad", "too  slow")
         history.mark(self.dir, "cut", 2, "best", "ignored", [1, 1, 9, "x"])
-        self.assertEqual(history.marks(self.dir, "cut"), {1: {"mark": "bad", "why": "too slow", "undo": []}, 2: {"mark": "best", "why": "", "undo": [1]}})
+        self.assertEqual(history.marks(self.dir, "cut"), {1: {"mark": "bad", "why": "too slow", "undo": [], "earlier": []}, 2: {"mark": "best", "why": "", "undo": [1], "earlier": []}})
         self.assertEqual(history.wishes(b), (["0:02 warmer"], [(1, "too slow")]))
         self.assertEqual(history.versions(self.dir, "cut")[1]["made"], "Some assistant, title 138")
         history.mark(self.dir, "cut", 1, "best")      # only one version is the best
@@ -758,6 +772,10 @@ class Check(Base):
         subprocess.run([files.tool("ffmpeg"), "-v", "error", *options, "-t", "8", p], check=True)
         return p
 
+    def test_a_change_inside_an_added_part_is_not_called_missing(self):
+        states, _ = self.states(self.film(2), self.film(1), "0:09 added 3s: the slow part is back", "0:09.5-0:11 caption on it")
+        self.assertEqual(states, ["length", "added"])
+
     def test_sound_counts_and_a_smaller_slower_copy_is_the_same_video(self):
         a = self.make("a.mp4", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30", "-f", "lavfi", "-i", "sine=300:r=48000", "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p")
         loud = self.make("loud.mp4", "-i", a, "-af", "volume=3:enable='between(t,2,5)'", "-c:v", "copy")
@@ -976,6 +994,121 @@ class Silences(Base):
         while (r := desk.progress(v))["state"] == "working" and time.time() < end:
             time.sleep(0.05)
         self.assertEqual((r["state"], os.path.isfile(r["video"]), desk.busy), ("done", True, False), r)
+
+
+@unittest.skipUnless(files.tool("ffmpeg") and files.tool("ffprobe"), "ffmpeg is not installed")
+class Rules(Base):
+    BOX = [0.74, 0.8, 0.22, 0.14]
+
+    def film(self, name, logo="1", length=8, more="null", sound="0.3*sin(2*PI*440*t)"):
+        """A moving picture with a small drawn logo, which shows while `logo` is true."""
+        path = os.path.join(self.dir, name)
+        mark = ",".join(f"drawbox=x={x}:y={y}:w={w}:h={h}:color={c}:t=fill:enable='{logo}'" for x, y, w, h, c in
+                        ((480, 292, 130, 44, "white"), (488, 300, 30, 28, "navy"), (528, 300, 8, 28, "navy"), (546, 300, 50, 8, "navy"), (546, 320, 34, 8, "navy")))
+        subprocess.run([files.tool("ffmpeg"), "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "mandelbrot=s=640x360:r=25:start_scale=2:end_scale=0.2:end_pts=200", "-f", "lavfi", "-i", f"aevalsrc='{sound}':s=48000",
+                        "-t", str(length), "-vf", f"{mark},{more}", "-c:v", "mpeg4", "-q:v", "3", "-c:a", "aac", path], check=True)
+        return path
+
+    def saved(self, *films):
+        for i, f in enumerate(films):
+            history.save(f, prompts=["go on"], **({"video": "film"} if i else {"new": True, "title": "Film"}))
+
+    def test_a_missing_or_moved_logo_is_found(self):
+        self.saved(self.film("1.mp4"), self.film("2.mp4", more="hue=h=90"), self.film("3.mp4", logo="not(between(t,3,5))"), self.film("4.mp4", more="hflip"))
+        r = rules.add(self.dir, "film", "logo", 1, box=self.BOX, at=2)
+        found = [rules.check(self.dir, "film", n)[r["id"]] for n in (1, 2, 3, 4)]
+        self.assertEqual([x["state"] for x in found], ["kept", "kept", "broken", "broken"])
+        [gap] = found[2]["places"]
+        self.assertAlmostEqual(gap["start"], 3, delta=0.3)
+        self.assertAlmostEqual(gap["end"], 5, delta=0.3)
+        self.assertEqual(found[3]["places"], [{"start": 0, "end": 8}])
+        self.assertEqual(rules.broken(self.dir, "film", 3), [f"Your logo wasn't seen (from {files.clock(gap['start'])} to {files.clock(gap['end'])})"])
+        with mock.patch.object(rules, "_looks", side_effect=AssertionError("looked twice")):
+            rules.check(self.dir, "film", 3)
+
+    def test_a_logo_that_starts_later_is_only_expected_from_there(self):
+        self.saved(self.film("1.mp4", logo="gt(t,1.9)"), self.film("2.mp4", logo="gt(t,1.9)*lt(t,6)"))
+        r = rules.add(self.dir, "film", "logo", 1, box=self.BOX, at=4)
+        self.assertEqual(rules.check(self.dir, "film", 2)[r["id"]]["state"], "broken")
+        self.assertEqual(rules.check(self.dir, "film", 1)[r["id"]]["state"], "kept")
+        self.assertIn("from 2 seconds after the start", rules.shown(self.dir, "film")["rules"][0]["ask"])
+
+    def test_the_ending_stays_the_same_wherever_it_is(self):
+        one = self.film("1.mp4")
+        def made(name, *how):
+            path = os.path.join(self.dir, name)
+            subprocess.run([files.tool("ffmpeg"), "-v", "error", "-nostdin", "-y", *how, "-c:v", "mpeg4", "-q:v", "4", "-c:a", "aac", path], check=True)
+            return path
+        self.saved(one, made("2.mp4", "-ss", "2", "-i", one), made("3.mp4", "-i", one, "-vf", "drawbox=x=40:y=40:w=200:h=60:color=white:t=fill:enable='gt(t,6)'"),
+                   made("4.mp4", "-i", one, "-af", "volume=0:enable='gt(t,5.5)'"), made("5.mp4", "-i", one, "-t", "7"), made("6.mp4", "-i", one, "-vf", "hue=s=0:enable='lt(t,3)'"))
+        r = rules.add(self.dir, "film", "ending", 1, seconds=3)
+        found = {n: rules.check(self.dir, "film", n)[r["id"]] for n in range(1, 7)}
+        self.assertEqual([x["state"] for x in found.values()], ["kept", "kept", "broken", "broken", "broken", "kept"])
+        self.assertAlmostEqual(found[3]["places"][0]["start"], 6, delta=0.5)
+        self.assertEqual(found[4]["places"][0]["kind"], "sound")
+        rules.keep_ending(self.dir, "film", r["id"], 3)
+        self.assertEqual(rules.check(self.dir, "film", 3)[r["id"]]["state"], "kept")
+        self.assertEqual(rules.check(self.dir, "film", 2), {})      # older than the rule
+        self.assertEqual(rules.check(self.dir, "film", 6)[r["id"]]["state"], "broken")
+
+    def test_length_words_and_what_the_person_accepts(self):
+        self.saved(self.film("1.mp4", length=4), self.film("2.mp4", length=6))
+        long = rules.add(self.dir, "film", "length", 1, seconds=5)
+        rules.add(self.dir, "film", "tell", 1, text="Keep the\n mood calm")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["check", self.dir, "film", "1"]), 0)
+            self.assertEqual(cli.main(["check", self.dir, "film", "2"]), 0)
+            cli.main(["notes", os.path.join(self.dir, "2.mp4")])
+        said = out.getvalue()
+        self.assertIn("no problem found: Not longer than 5 seconds", said)
+        self.assertIn("RULE BROKEN: Longer than 5 seconds. It lasts 0:06.0", said)
+        self.assertIn("Rule for every version: Keep the mood calm", said)
+        self.assertIn("V2 broke a rule, put it right: Longer than 5 seconds", said)
+        rules.fine(self.dir, "film", long["id"], 2)
+        self.assertEqual(rules.broken(self.dir, "film", 2), [])
+        rules.fine(self.dir, "film", long["id"], 2, on=False)
+        self.assertEqual(len(rules.broken(self.dir, "film", 2)), 1)
+        rules.add(self.dir, "film", "length", 2, seconds=60)      # replaces the one before
+        self.assertEqual([r["kind"] for r in rules.rules(self.dir, "film")], ["tell", "length"])
+
+    def test_a_separate_video_keeps_the_rules(self):
+        self.saved(self.film("1.mp4"), self.film("2.mp4", length=7))
+        rules.add(self.dir, "film", "logo", 2, box=self.BOX, at=2)
+        rules.add(self.dir, "film", "ending", 2, seconds=2)
+        path, key, _ = history.fork(self.dir, "film", 2)
+        home = os.path.dirname(path)
+        self.assertEqual([(r["kind"], r["version"]) for r in rules.rules(home, key)], [("logo", 1), ("ending", 1)])
+        self.assertEqual([x["state"] for x in rules.check(home, key, 1).values()], ["kept", "kept"])
+        self.assertIn("My logo must always be there", library.request(path, key, history.version(home, key, 1), "shorter", "cutwillow"))
+
+    def test_what_cannot_be_a_rule_says_so(self):
+        self.saved(self.film("1.mp4", length=3))
+        for bad in ({"kind": "logo"}, {"kind": "logo", "box": [0, 0, 1, 1]}, {"kind": "logo", "box": [0.5, 0.5, 0.001, 0.2]}, {"kind": "ending", "seconds": 10}, {"kind": "ending", "seconds": "x"},
+                    {"kind": "length", "seconds": 0}, {"kind": "tell", "text": " "}, {"kind": "mood"}):
+            with self.assertRaises(AppError, msg=bad):
+                rules.add(self.dir, "film", number=1, **bad)
+        flat = os.path.join(self.dir, "flat.mp4")
+        subprocess.run([files.tool("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", "color=gray:s=320x180:d=2", "-c:v", "mpeg4", flat], check=True)
+        history.save(flat, new=True, title="Flat")
+        with self.assertRaisesRegex(AppError, "too little to recognize"):
+            rules.add(self.dir, "flat", "logo", 1, box=self.BOX)
+        self.assertEqual(rules.rules(self.dir, "film"), [])
+
+    def test_the_window_asks_and_waits(self):
+        self.saved(self.film("1.mp4", length=3), self.film("2.mp4", length=5))
+        r = rules.add(self.dir, "film", "length", 1, seconds=4)
+        q = rules.Queue()
+        end = time.time() + 60
+        while (a := q.ask(self.dir, "film", 2))["state"] == "working" and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual([(x["id"], x["state"], x["fine"]) for x in a["rules"]], [(r["id"], "broken", False)])
+        seen = server.describe(os.path.join(self.dir, "2.mp4"))["history"]
+        self.assertEqual((seen["rules"][0]["title"], seen["fine"], "learned" in seen["rules"][0]), ("Never longer than 4 seconds", {}, False))
+
+    def test_damaged_rules_do_not_hide_the_video(self):
+        self.saved(self.film("1.mp4", length=3))
+        files.write_atomic(rules._path(self.dir, "film"), "{")
+        self.assertIn("can't be read", server.describe(os.path.join(self.dir, "1.mp4"))["history"]["rulesDamaged"])
 
 
 class Commands(Base):

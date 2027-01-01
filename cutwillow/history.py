@@ -3,8 +3,9 @@
   objects/ab/<sha256>              every saved file once, named by its contents
   videos/<key>/video.json          title of the video, and where its project files are
   videos/<key>/forks/<id>.json     one file per separate video that was started from this one
-  videos/<key>/marks.json          what the person thinks of each version: best, bad and why, changes to undo
+  videos/<key>/marks.json          what the person thinks of each version: best, bad and why, changes to undo (its own and earlier ones)
   thumbs/<sha256>.jpg              a small picture of each version, made again when missing
+  videos/<key>/rules.json          what must hold in every version, and is checked there (see rules.py)
   videos/<key>/checks/0002.json    whether the video agrees with the list of changes; made again when missing
   videos/<key>/versions/0001.json  one file per version: what was asked, what changed, which object
 
@@ -234,14 +235,16 @@ def _marks_path(folder, key):
 
 
 def marks(folder, key):
-    """What the person thinks of each version: {number: {mark: best|bad|None, why, undo: [places in the list of changes]}}"""
+    """What the person thinks of each version: {number: {mark: best|bad|None, why, undo: [places in the list of changes],
+    earlier: [[version, place] of a change from before it, to undo from here]}}"""
     try:
-        return {int(n): {"mark": m.get("mark"), "why": m.get("why") or "", "undo": m.get("undo") or []} for n, m in read_json(_marks_path(folder, key)).items()}
+        return {int(n): {"mark": m.get("mark"), "why": m.get("why") or "", "undo": m.get("undo") or [],
+                         "earlier": m.get("earlier") or []} for n, m in read_json(_marks_path(folder, key)).items()}
     except (OSError, ValueError, AttributeError):      # never worth hiding the versions for
         return {}
 
 
-def mark(folder, key, number, mark=None, why="", undo=()):
+def mark(folder, key, number, mark=None, why="", undo=(), earlier=()):
     """Remember what the person thinks of a version. The version itself never changes."""
     v, why = version(folder, key, number), re.sub(r"\s+", " ", str(why or "")).strip()[:300]
     if mark not in (None, "best", "bad"):
@@ -249,13 +252,17 @@ def mark(folder, key, number, mark=None, why="", undo=()):
     if files_of.SECRET_TEXT.search(why.encode("utf-8", "replace")):
         raise AppError("The text seems to contain a password or key. Take it out, then save again.")
     undo = sorted({i for i in undo if type(i) is int and 0 <= i < len(edits(v))})
+    past = versions(folder, key)
+    before = {x["number"]: len(edits(x)) for x in past if x["number"] in chain(past, v["number"])[1:] and not x.get("tool")}
+    earlier = sorted({(n, i) for n, i in (x for x in earlier if isinstance(x, (list, tuple)) and len(x) == 2)
+                      if type(n) is int and type(i) is int and 0 <= i < before.get(n, 0)})
     with lock(os.path.join(_root(folder), "lock"), wait=30):
         now = marks(folder, key)
         if mark == "best":      # there is one best
             for m in now.values():
                 m["mark"] = None if m["mark"] == "best" else m["mark"]
-        now[v["number"]] = {"mark": mark, "why": why if mark == "bad" else "", "undo": undo}
-        write_json(_marks_path(folder, key), {str(n): m for n, m in sorted(now.items()) if m["mark"] or m["undo"]})
+        now[v["number"]] = {"mark": mark, "why": why if mark == "bad" else "", "undo": undo, "earlier": [list(x) for x in earlier]}
+        write_json(_marks_path(folder, key), {str(n): m for n, m in sorted(now.items()) if m["mark"] or m["undo"] or m["earlier"]})
 
 
 def wishes(path):
@@ -264,7 +271,9 @@ def wishes(path):
     if not h:
         return [], []
     said, now = marks(folder, h["key"]), h["current"]
-    undo = [e["text"] for v in h["versions"] if v["number"] == now for i, e in enumerate(edits(v)) if i in said.get(now, {}).get("undo", [])]
+    mine, by = said.get(now, {}), {v["number"]: edits(v) for v in h["versions"]}
+    undo = [e["text"] for i, e in enumerate(by.get(now, [])) if i in mine.get("undo", [])]
+    undo += [f"{by[n][i]['text']} (from V{n}, with the time it had there)" for n, i in mine.get("earlier", [])]
     return undo, [(n, m["why"]) for n, m in said.items() if m["mark"] == "bad" and m["why"] and n != now]
 
 
@@ -716,6 +725,9 @@ def fork(folder, key, number, to=None, title=None, made_by=None):
     with contextlib.suppress(OSError):      # the new video knows where it came from even if this can't be written
         write_json(os.path.join(os.path.dirname(_versions_dir(folder, key)), "forks", f"{link}.json"),
                    {"id": link, "number": int(number), "title": title, "key": new_key, "path": _relative(os.path.dirname(path), folder), "saved": record["saved"]})
+    from . import rules
+    with contextlib.suppress(OSError, AppError):      # the new video is complete without them
+        rules.carry(folder, key, os.path.dirname(path), new_key)
     return path, new_key, record
 
 

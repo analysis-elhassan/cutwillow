@@ -1,7 +1,7 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, check, history, library, notes, project, sample, setup, silence, talk, update
+from . import APP_NAME, VERSION, check, history, library, notes, project, rules, sample, setup, silence, talk, update
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -87,11 +87,15 @@ def describe(path):
         last = {v["file"].lower(): v["number"] for v in past}
         said = history.marks(folder, mine_history["key"])
         for v in past:
-            v.update(said.get(v["number"]) or {"mark": None, "why": "", "undo": []})
+            v.update(said.get(v["number"]) or {"mark": None, "why": "", "undo": [], "earlier": []})
             v["edits"] = history.edits(v)      # also for versions saved before places were kept
             v["thumb"] = os.path.isfile(history.thumb_path(folder, v["sha256"]))
             f = os.path.join(folder, v["file"])      # is that file still this version?
             v["live"] = last[v["file"].lower()] == v["number"] and os.path.isfile(f) and history._unchanged(v, f, sure=False)
+        try:
+            mine_history.update(rules.shown(folder, mine_history["key"]), rulesDamaged=None)
+        except AppError as e:
+            mine_history.update(rules=[], fine={}, rulesDamaged=str(e))
         mine_history["notes"] = history.placed_notes(folder, past)
         mine_history["origin"] = history.origin(past)
         mine_history["takenOut"] = [{"number": n, "from": older, "cuts": cuts} for n, older, cuts in history.taken_out(path)]
@@ -118,6 +122,7 @@ class App(ThreadingHTTPServer):
         self.busy_lock = threading.Lock()
         self.pick_lock = threading.Lock()
         self.checks = check.Queue()
+        self.rules = rules.Queue(self.checks.turn)
         self.posts = 0      # notes, versions and recordings being saved right now
         self.updater = update.Updater()
         self.updated = None      # after an update: {"to": version, "done": whether it is this one}. The window is told once
@@ -308,6 +313,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, probe(self.video(q)))
         if path == "/api/check":
             return self.reply(200, self.server.checks.ask(os.path.dirname(self.video(q)), q["key"], int(q["n"])))
+        if path == "/api/rules/check":
+            return self.reply(200, self.server.rules.ask(os.path.dirname(self.video(q)), q["key"], int(q["n"])))
         if path == "/api/silence":
             return self.reply(200, self.server.silences.listen(self.video(q)))
         if path == "/api/silence/cut":
@@ -388,8 +395,16 @@ class Handler(BaseHTTPRequestHandler):
             notes.update(self.noted(b.get("on") or p), b["id"], b.get("text"), b.get("done"))
         elif path == "/api/note/delete":
             notes.delete(self.noted(b.get("on") or p), b["id"])
+        elif path == "/api/rule/add":
+            rules.add(os.path.dirname(p), b["key"], b.get("kind"), b.get("number"), b.get("text"), b.get("seconds"), b.get("box"), b.get("at") or 0)
+        elif path == "/api/rule/remove":
+            rules.remove(os.path.dirname(p), b["key"], b["id"])
+        elif path == "/api/rule/fine":
+            rules.fine(os.path.dirname(p), b["key"], b["id"], b["number"], bool(b.get("on", True)))
+        elif path == "/api/rule/ending":
+            rules.keep_ending(os.path.dirname(p), b["key"], b["id"], b["number"])
         elif path == "/api/version/mark":
-            history.mark(os.path.dirname(p), b["key"], b["number"], b.get("mark"), b.get("why"), b.get("undo") or [])
+            history.mark(os.path.dirname(p), b["key"], b["number"], b.get("mark"), b.get("why"), b.get("undo") or [], b.get("earlier") or [])
         elif path == "/api/version/thumb":
             folder, data = os.path.dirname(p), base64.b64decode(b["frame"])
             if not data.startswith(b"\xff\xd8") or len(data) > 200_000:

@@ -17,6 +17,7 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 |---|---|
 | `cutwillow/history.py` | Versions: save, restore, verify |
 | `cutwillow/check.py` | Compares a version with the one before it |
+| `cutwillow/rules.py` | The person's rules for a video, and checking them in every version |
 | `cutwillow/silence.py` | Finds long pauses, and cuts them into a new version |
 | `cutwillow/project.py` | Which project files to keep, and which to leave out |
 | `cutwillow/library.py` | Saved requests and templates |

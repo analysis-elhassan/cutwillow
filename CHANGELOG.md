@@ -1,5 +1,14 @@
 # Changelog
 
+## Next version
+
+- New: My rules. Say once what must hold in every version, and Cutwillow checks it: your logo is always there, your ending stays the same, and the video never gets longer than you want. You see what broke and where, and the next request tells your assistant to put it right.
+- You can also write rules in your own words. They go to your assistant with every request, and Cutwillow says that it can't check those.
+- The check no longer says "no change found" for a change inside a part that was just added, such as a caption on a sentence that came back. It says that this wasn't checked. Earlier results are checked again.
+- Undo now also works on changes from earlier versions: open your newest version and look under Changes from earlier versions. What you did after that change, such as adding captions, stays.
+- A request to undo something now tells your assistant to keep captions on their words, also when a trimmed part comes back.
+- When you ask for changes on an older version, Cutwillow says that what came after it won't be included.
+
 ## 0.5.3
 
 - New: Find silences, under the new Tools button beside Play. It shows the long pauses in your video on a picture of the sound. Keep the ones you want, listen to the result, and save the shorter video as a new version. It's free and uses no AI, and the video you had stays as it was.
