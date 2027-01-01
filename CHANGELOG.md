@@ -9,7 +9,8 @@
 - A request to undo something now tells your assistant to keep captions on their words, also when a trimmed part comes back.
 - When you ask for changes on an older version, Cutwillow says that what came after it won't be included.
 - Cut silences is now a button of its own, in a Quick edits row under the video. It works right away: a video you haven't saved yet is kept as the original first, by itself.
-- The first version of every video is now called Original, with its number V1 beside it. Nothing in your saved versions changes.
+- A new video is called Original (V1) as soon as you open it, and your first edit becomes V2. Cutwillow keeps a copy of the original by itself at your first edit, or when you copy a request for your assistant. Nothing in your saved versions changes.
+- When you open the same video again under another name in the same folder, Cutwillow says so and offers to open the one you already have.
 - Saving a version says more clearly when to keep the files your assistant used.
 
 ## 0.5.3

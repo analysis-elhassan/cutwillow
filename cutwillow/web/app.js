@@ -72,9 +72,14 @@ const me = () => cmp ? ver(cmp.b) : old || ver(info.history?.current) || null;
 const lastSaved = () => all().filter(x => x.file.toLowerCase() === info.name.toLowerCase()).at(-1) || null;
 /* The first version of a video is shown as Original, also when it was saved long ago. Only the name on screen: its number and saved words stay. */
 const isFirst = x => x.number === 1 && x.kind === "save";
-const named = x => isFirst(x) ? "Original" : "V" + x.number;
+const named = x => isFirst(x) ? "Original (V1)" : "V" + x.number;
 const told = x => isFirst(x) && /^(First version|Original)$/.test(x.summary) ? "" : x.summary;
-const titled = x => (isFirst(x) ? "Original (V1)" : "V" + x.number) + (told(x) ? ": " + told(x) : "");
+const titled = x => named(x) + (told(x) ? ": " + told(x) : "");
+/* A video that was just opened is the original too. No copy of it is made until the first edit or request, and nothing on
+   the screen may say otherwise. replaced: files another program changed before there was a copy. separate: files that hold
+   the same video as a saved version, and that the person wants to keep apart. nextOf: what the person said a file follows. */
+const replaced = new Set(), separate = new Set(), nextOf = new Map();
+const isNew = () => !!info && !info.history && !replaced.has(info.path);
 const near = () => me() || lastSaved();
 const canWrite = () => !!info && !old && !cmp;
 
@@ -289,11 +294,12 @@ function renderTree() {
   const h = info.history, find = $("search").value.trim().toLowerCase(), past = all(), lane = new Map(), now = me();
   for (const x of [...past].reverse()) if (!lane.has(x)) { const free = lane.size ? Math.max(...lane.values()) + 1 : 0; for (const y of chain(x)) { if (lane.has(y)) break; lane.set(y, free); } }
   const rows = [], beside = Math.max(0, ...lane.values()) + 1;      // clear of every line that passes by
-  if (!ver(h?.current)) rows.push({ x: 0, from: lastSaved(), id: "now", on: !now, name: "Not saved", text: lastSaved() ? `Changed since V${lastSaved().number}` : info.name, small: "Press “Save as version” to keep it", click: () => watch(null) });
+  if (isNew()) rows.push({ x: 0, from: null, id: "now", on: !now, name: "Original (V1)", text: info.name, small: "Kept automatically at your first edit", click: () => watch(null) });
+  else if (!ver(h?.current)) rows.push({ x: 0, from: lastSaved(), id: "now", on: !now, name: "Not saved", text: lastSaved() ? `Changed since V${lastSaved().number}` : "Changed before a copy was kept", small: "Press “Save as version” to keep it", click: () => watch(null) });
   for (const x of [...past].reverse()) {
     for (const f of h.forks.filter(f => f.number === x.number).reverse()) rows.push({ x: beside, from: x, id: f.id, apart: true, gone: f.missing || !f.video, name: "Branch", text: f.title,
       small: f.missing ? "Its folder can't be found" : f.video ? "Separate video, opens on click" : "Its video file is gone", click: f.video ? () => openPath(f.video) : null });
-    rows.push({ x: lane.get(x), from: parent(x), id: x, on: x === now, version: x, name: named(x), number: isFirst(x) ? "V1" : null, text: told(x),
+    rows.push({ x: lane.get(x), from: parent(x), id: x, on: x === now, version: x, name: named(x), text: told(x),
       small: [x.duration ? short(x.duration) : null, size(x.size)].filter(Boolean).join(", "), click: () => cmp ? compareWith(x) : watch(x) });
   }
   if (h?.origin) rows.push({ x: 0, from: null, id: "origin", apart: true, gone: !h.origin.video, name: "From", text: `${h.origin.title} V${h.origin.number}`, small: h.origin.video ? "The original, opens on click" : "The original can't be found", click: h.origin.video ? () => openPath(h.origin.video) : null });
@@ -304,7 +310,7 @@ function renderTree() {
   const cards = seen.map(r => {
     const b = el("button", { className: "ver" + (r.apart ? " apart" : "") + (r.gone ? " gone" : ""), disabled: !r.click, title: r.text || r.name, onclick: r.click },
       r.version ? el("span", { className: "th" }, r.version.thumb ? el("img", { alt: "", src: url("thumb", { path: info.path, key: h.key, n: r.version.number }) }) : null) : null,
-      el("span", { className: "ttl" }, el("b", { textContent: r.name }), r.number ? el("i", { textContent: r.number }) : null, r.text), el("small", { textContent: r.small }),
+      el("span", { className: "ttl" }, el("b", { textContent: r.name }), r.text), el("small", { textContent: r.small }),
       r.version?.mark ? el("span", { className: "badge " + r.version.mark, textContent: r.version.mark === "best" ? "Best so far" : "Didn't work" }) : null);
     b.setAttribute("aria-current", !!r.on);
     b.style.marginLeft = at(r) + 13 + "px"; b.style.width = `calc(100% - ${at(r) + 13}px)`;
@@ -384,7 +390,7 @@ function renderStrip() {
     b.style.left = share(from) + "%"; b.style.width = `calc(${share(to) - share(from)}% - 2px)`; b.style.top = 3 + r * 29 + "px";
     return b;
   }));
-  if (!placed.length) $("lane").append(el("span", { textContent: list.length ? "No times given for these changes" : me() ? "Nothing listed" : "Not saved as a version yet" }));
+  if (!placed.length) $("lane").append(el("span", { textContent: list.length ? "No times given for these changes" : me() ? "Nothing listed" : isNew() ? "No changes yet" : "Not saved as a version yet" }));
   const tall = Math.max(1, ends.length) * 29 + 3;
   $("lane").style.height = tall + "px"; $("labC").style.height = Math.min(tall, 119) + "px";
   $("pins").replaceChildren(...(d ? myNotes() : []).map((n, i) => {
@@ -473,7 +479,7 @@ function renderStory() {
     if (x.kind === "fork") out.push(el("p", { className: "meta", textContent: `Started from ${x.from.title} V${x.from.number}. The original isn't affected by changes here.` }));
     out.push(...verdict(x), ...ruleAnswers(x));
   } else {
-    out.push(el("h2", { textContent: info.name }), el("p", { className: "meta", textContent: near() ? `This file changed since it was saved as V${near().number}.` : "Not saved as a version yet. Save it to keep a full copy in this folder, so you can always come back to it." }));
+    out.push(el("h2", { textContent: info.name }), el("p", { className: "meta", textContent: near() ? `This file changed since it was saved as V${near().number}.` : isNew() ? "Original (V1). There is no copy yet. Cutwillow makes one by itself at your first edit, or when you copy a request for your assistant." : "Another program changed this file before Cutwillow made a copy, so the earlier one isn't here. Save it as a version to keep it as it is now." }));
   }
   for (const y of cmp ? [ver(cmp.a), ...between(ver(cmp.a), x).down] : x ? [x] : []) {
     if (y.prompts.length) head(cmp ? `You asked for V${y.number}` : "You asked");
@@ -530,14 +536,49 @@ function renderTray() {
   if (ruling && pendingAt === null) return void $("request").replaceChildren(...rulesTray());
   if (old) return void $("request").replaceChildren(el("p", { textContent: `V${x.number} is only in the history now. Bring it back to write notes on it or work from it.` }), el("button", { className: "gold wide", textContent: "Bring back V" + x.number, onclick: () => bringBack(x) }));
   if (cmp) return void $("request").replaceChildren(el("p", { textContent: `Press N to write a note on V${x.number} at this moment.` }));
+  if (info.sameAs && !separate.has(info.path)) return void $("request").replaceChildren(...sameTray());
   const next = el("b", { textContent: "Next: " });
-  if (!n && !u && !k && !x) return void $("request").replaceChildren(el("p", {}, next, "save this video as a version, so you can always come back to it."), el("button", { className: "gold wide", textContent: "Save as version", onclick: () => $("saveVersionBtn").click() }));
+  if (!n && !u && !k && !x && !isNew()) return void $("request").replaceChildren(el("p", {}, next, "save this video as a version, so you can always come back to it."), el("button", { className: "gold wide", textContent: "Save as version", onclick: () => $("saveVersionBtn").click() }));
   if (!n && !u && !k) return void $("request").replaceChildren(el("p", {}, next, "play the video. Where something looks wrong, press N and say what to change."));
   const opened = $("request").querySelector("details")?.open;
   $("request").replaceChildren(el("p", {}, el("b", { textContent: [n && count(n, "open note"), u && `${count(u, "change")} to undo`, k && `${count(k, "broken rule")} to put right`].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1") }), " will go into the next version. Paste the message into your assistant, such as Claude Code."),
     ...x && x !== all().at(-1) ? [el("p", { className: "meta", textContent: `This starts from V${x.number}. Changes made after it won't be included. To keep them, open V${all().at(-1).number} and ask there.` })] : [],
-    el("button", { className: "gold wide", textContent: "Copy request for your assistant", onclick: () => copy(message(), "Request copied. Paste it into your assistant (Ctrl+V).") }),
+    follows(nextOf.get(info.path) || "", key => nextOf.set(info.path, key)) || "",
+    el("button", { className: "gold wide", textContent: "Copy request for your assistant", onclick: copyRequest }),
     el("details", { open: !!opened }, el("summary", { textContent: "See the message" }), el("pre", { textContent: message() })));
+}
+/* The same video again, under another name in this folder. */
+function sameTray() {
+  const { title, number, name, video } = info.sameAs, apart = line("Keep as a separate video", () => { separate.add(info.path); renderTray(); });
+  return [el("p", {}, el("b", { textContent: `This is the same video as ${title}, V${number}.` }), video ? " Open that one to go on with its versions." : ` Its versions are still here, but "${name}" isn't. To go on with them, give this file that name again.`),
+    video ? el("button", { className: "gold wide", textContent: "Open that one", onclick: () => openPath(video) }) : "", el("div", { className: "acts" }, apart)];
+}
+/* In a folder with other videos, only the person knows whether a new file is the next version of one of them. */
+function follows(value, pick) {
+  if (info.history || !info.histories.length) return null;
+  const into = el("select", { ariaLabel: "This video is", onchange: () => pick(into.value) },
+    el("option", { value: "", textContent: "a separate video" }), ...info.histories.map(h => el("option", { value: h.key, textContent: `the next version of ${h.title}` })));
+  into.value = value;
+  return el("label", { className: "into" }, "This video is ", into);
+}
+/* From here on an assistant works on the file, so it is kept before the message is handed over. */
+async function copyRequest() {
+  const done = "Request copied. Paste it into your assistant (Ctrl+V).";
+  if (info.history) return copy(message(), done);
+  const path = info.path, into = nextOf.get(path) || null, safe = done + (isNew() && !into ? " Your original is safe." : " This video is kept as it is now.");
+  status("Keeping a copy of your video first…");
+  const text = act("api/version/keep", { into }).then(d => {
+    if (info.path !== path) throw new Error("another video was opened.");
+    info = d; render();
+    return message();
+  });
+  text.catch(() => {});
+  try {      // copying is only allowed right after a click, and a big video takes longer, so the clipboard gets the promise
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then(t => new Blob([t], { type: "text/plain" })) })]);
+    status(safe);
+  } catch {
+    try { await copy(await text, safe); } catch (e) { status("Nothing was copied: " + e.message); }
+  }
 }
 async function copy(text, msg) {
   try { await navigator.clipboard.writeText(text); status(msg); } catch { prompt("Copy this:", text); }
@@ -945,11 +986,9 @@ function silenceTray() {
   const acts = el("div", { className: "acts" }, listen, close);
   const cut = number => gold(`${n === 1 ? "Cut the silence" : "Cut the silences"} and save as V${number}`, cutSilences, !n);
   if (!x) {      // the video as it is now is kept first, by itself
-    const into = !info.history && info.histories.length ? el("select", { ariaLabel: "This video is", onchange: () => { quiet.into = into.value; renderTray(); } },
-      el("option", { value: "", textContent: "a separate video" }), ...info.histories.map(h => el("option", { value: h.key, textContent: `the next version of ${h.title}` }))) : null;
-    if (into) into.value = quiet.into;
+    const into = follows(quiet.into, key => { quiet.into = key; renderTray(); });
     const first = (last?.number || info.histories.find(h => h.key === quiet.into)?.latest || 0) + 1;
-    return [into ? el("label", { className: "into" }, "This video is ", into) : null, el("p", { textContent: first === 1 ? "Your original is kept first, so you can always go back." : `This video is kept as V${first} first, so you can always go back.` }), cut(first + 1), acts].filter(Boolean);
+    return [into, el("p", { textContent: first === 1 && isNew() ? "Your original is kept first, so you can always go back." : `This video is kept as V${first} first, so you can always go back.` }), cut(first + 1), acts].filter(Boolean);
   }
   if (x !== last) return [el("p", { textContent: `V${x.number} isn't the newest version. Bring it back first, then cut its silences.` }), gold(`Bring back V${x.number}`, () => bringBack(x)), acts];
   return [el("p", { textContent: `${isFirst(x) ? "Your original" : named(x)} stays exactly as it is.` }), cut(x.number + 1), acts];
@@ -1287,7 +1326,7 @@ const STEPS = [
   { at: ["#mCompare", "#screen"], title: "Compare old and new", text: () => [para("Press Compare, then drag the line to see what changed.")],
     before: async () => { how = "wipe"; setCompare(true); go(1.5); slideDemo(); }, after: () => { if (cmp) return watch(me(), 4.4); } },
   { title: "You're ready", next: "Open my video", stay: "Stay with the sample", last: true,
-    text: () => [el("ol", {}, el("li", { textContent: "Open your video and save it as a version." }), el("li", { textContent: canTalk ? "Press T where something is wrong, and say it. Or N to type." : "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Help shows this tour again.")] },
+    text: () => [el("ol", {}, el("li", { textContent: "Open your video. Cutwillow keeps the original for you." }), el("li", { textContent: canTalk ? "Press T where something is wrong, and say it. Or N to type." : "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Help shows this tour again.")] },
 ];
 async function showDemo() { await startNote(); $("noteText").value = DEMO; shapes = [{ tool: "box", points: [[0.225, 0.75], [0.775, 0.91]] }]; showInk(); }
 let tourAt = -1, tourBack = null, tourBusy = false;
@@ -1571,11 +1610,11 @@ setInterval(async () => {
     if (JSON.stringify(d) === JSON.stringify(info)) return;
     const wasOld = old?.number;
     info = d;
-    if (d.stamp !== stamp) quiet = ruling = null;
+    if (d.stamp !== stamp) { quiet = ruling = null; if (!d.history) replaced.add(path); }
     if (wasOld) old = ver(wasOld) || null;
     if (cmp && !(ver(cmp.a) && ver(cmp.b))) cmp = null;
     render();
-    if (d.stamp !== stamp && !old && !cmp && pendingAt === null) { load(); status("The file changed, so it was loaded again."); }
+    if (d.stamp !== stamp && !old && !cmp && pendingAt === null) { load(); status(d.history ? "The file changed, so it was loaded again." : "Another program changed this file before Cutwillow made a copy. You see it as it is now."); }
     else if (before && all().length > before) {
       const x = all().at(-1);
       status(`V${x.number} was just saved: ${x.summary}`, { "See it": () => watch(x, 0), [`Compare with ${isFirst(parent(x)) ? "the original" : named(parent(x))}`]: () => compareNew(x) });

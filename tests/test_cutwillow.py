@@ -522,6 +522,31 @@ class Server(Base):
         for ask, want in {"bytes=2-4": (206, b"234"), "bytes=-3": (206, b"789"), "bytes=-99": (206, b"0123456789"), "bytes=50-": (416, b"")}.items():
             self.assertEqual(self.ask("/media", path=v, headers={"Range": ask}), want)
 
+    def test_a_new_video_is_kept_once_before_a_request(self):
+        v = self.video("Rev 1.mp4")
+        self.assertIsNone(json.loads(self.ask("/api/open", path=v)[1])["history"])
+        for _ in range(2):
+            d = json.loads(self.ask("/api/version/keep", {}, path=v)[1])
+            self.assertEqual([(x["number"], x["summary"]) for x in d["history"]["versions"]], [(1, "Original")])
+        w = self.video("Rev 2.mp4", b"two")
+        d = json.loads(self.ask("/api/version/keep", {"into": "rev-1"}, path=w)[1])
+        self.assertEqual((d["history"]["key"], d["history"]["current"]), ("rev-1", 2))
+
+    def test_the_same_video_under_another_name(self):
+        v = self.video("Talk.mp4", b"one")
+        self.ask("/api/version/keep", {}, path=v)
+        opened = lambda p: json.loads(self.ask("/api/open", path=p)[1])["sameAs"]
+        self.assertIsNone(opened(v))
+        with mock.patch.object(history, "_contents", side_effect=AssertionError("read in full")):
+            self.assertIsNone(opened(self.video("Longer.mp4", b"another")))
+            self.assertIsNone(opened(self.video("As long.mp4", b"two")))
+        w = self.video("Talk copy.mp4", b"one")
+        same = opened(w)
+        self.assertEqual((same["title"], same["number"], same["video"]), ("Talk", 1, v))
+        os.remove(v)
+        self.assertEqual((opened(w)["name"], opened(w)["video"]), ("Talk.mp4", None))
+        self.assertIsNone(json.loads(self.ask("/api/version/keep", {}, path=w)[1])["sameAs"])      # kept as a separate video
+
     def test_review_loop(self):
         v = self.video("Rev 1.mp4")
         self.assertEqual(self.ask("/api/version/save", {"new": True, "prompts": [""]}, path=v)[0], 200)
