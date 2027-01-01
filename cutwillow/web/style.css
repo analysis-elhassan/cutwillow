@@ -206,6 +206,13 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.5 inherit; font-
 #news .quiet { color:var(--soft); }
 #newsShut { position:absolute; top:9px; right:9px; width:32px; height:32px; min-height:0; padding:9px; color:var(--soft); }
 #newsShut svg { display:block; width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; }
+.bar { height:4px; margin-top:14px; border-radius:2px; background:var(--deep); overflow:hidden; }
+.bar i { display:block; width:0; height:100%; border-radius:2px; background:var(--leaf); transition:width .4s; }
+#updating { width:min(400px,92vw); }
+#updating h2:focus { outline:none; }
+#updating p { margin:0; color:var(--soft); }
+#updating .bar i { width:35%; animation:going 1.4s ease-in-out infinite alternate; }
+@keyframes going { to { transform:translateX(186%); } }
 #tip .gold { background:#1b5a45; color:#fff; }
 #tip .gold:hover { background:#24704f; }
 @keyframes arrive { from { opacity:0; transform:translateY(-14px) scale(.97); } }
@@ -249,7 +256,7 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.5 inherit; font-
 @keyframes draw { from { stroke-dashoffset:1; } }
 @keyframes arrowhead { from { opacity:0; } }
 @keyframes glow { 50% { box-shadow:0 0 0 3px var(--leaf), 0 0 40px 8px rgba(169,212,111,.55); } }
-@media (prefers-reduced-motion:reduce) { #news, .spot, #tip, #tip *, #point *, #dim { animation:none !important; transition:none !important; } }
+@media (prefers-reduced-motion:reduce) { #news, #updating .bar i, .spot, #tip, #tip *, #point *, #dim { animation:none !important; transition:none !important; } }
 
 /* dialogs */
 dialog { background:var(--ink); color:var(--text); border:1px solid var(--line); border-radius:14px; padding:22px; }

@@ -117,6 +117,11 @@ class App(ThreadingHTTPServer):
         self.busy_lock = threading.Lock()
         self.pick_lock = threading.Lock()
         self.checks = check.Queue()
+        self.posts = 0      # notes, versions and recordings being saved right now
+        self.updater = update.Updater()
+        self.updated = None      # after an update: {"to": version, "done": whether it is this one}. The window is told once
+        self.closing = threading.Event()      # the installer is taking over
+        self.stop = threading.Event()
 
     @property
     def port(self):
@@ -129,6 +134,26 @@ class App(ThreadingHTTPServer):
             if time.time() - seen > sleeping:
                 self.windows.pop(w, None)
         return sleeping if self.windows else 10 if self.updating else idle
+
+    def hand_over(self, window):
+        """Let the installer replace this copy, unless that would interrupt something."""
+        with self.busy_lock:
+            if self.closing.is_set():
+                raise AppError("The update has already started.")
+            silences = getattr(self, "silences", None)      # a video being written
+            if self.posts > 1 or self.pick_lock.locked() or getattr(silences, "busy", False):      # 1 is this request
+                raise AppError("Cutwillow is still busy. Wait for it to finish.")
+            self.patience()      # forgets windows that are long gone
+            if set(self.windows) - {window}:
+                raise AppError("Another Cutwillow window is open. Finish what you're doing there and close it.")
+            if update.commands_running():
+                raise AppError("Your assistant is using Cutwillow. Wait for it to finish.")
+            self.closing.set()
+        try:
+            self.updater.install(self.port, self.token)
+        except AppError:
+            self.closing.clear()
+            raise
 
     def url(self, video=None):
         q = {"t": self.token, **({"video": video} if video else {})}
@@ -193,8 +218,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"ok": True})
         if w := q.get("w"):
             app.windows[w[:40]] = time.time()
+        posting = self.command == "POST"
         with app.busy_lock:
+            if posting and app.closing.is_set():
+                return self.reply(400, {"error": "Cutwillow is updating. It opens again in a moment."})
             app.busy += 1
+            app.posts += posting
         try:
             run(u.path, q)
         except (ConnectionError, TimeoutError):
@@ -209,6 +238,7 @@ class Handler(BaseHTTPRequestHandler):
             app.last_seen = max(app.last_seen, time.time())
             with app.busy_lock:
                 app.busy -= 1
+                app.posts -= posting
 
     def do_GET(self):
         self.handle_request_safely(self.get)
@@ -238,7 +268,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/tour":
             return self.reply(200, {"seen": sample.seen()})
         if path == "/api/update":
-            return self.reply(200, update.state())
+            told, self.server.updated = self.server.updated, None
+            return self.reply(200, {**update.state(), "updated": told})
+        if path == "/api/update/progress":
+            return self.reply(200, self.server.updater.look())
         if path == "/api/talk":
             return self.reply(200, {"ready": talk.ready()})
         if path == "/api/recent":
@@ -322,6 +355,13 @@ class Handler(BaseHTTPRequestHandler):
                 update.later(b["later"])
             elif "star" in b:
                 update.star(go=bool(b["star"]))
+            elif b.get("now") == "restart":
+                self.server.hand_over(q.get("w", "")[:40])
+                self.reply(200, {"closing": True})
+                self.server.stop.set()
+                return
+            elif "now" in b:
+                return self.reply(200, self.server.updater.start() if b["now"] == "start" else self.server.updater.stop())
             elif "get" in b:
                 got = update.fetch(notes=b["get"] == "notes")
                 self.server.updating = self.server.updating or got["installer"]
@@ -388,7 +428,8 @@ def run(video=None, idle=180):
     session = os.path.join(data_dir(), "session.json")
     if url := running(session):
         return open_window(url + ("&" + urllib.parse.urlencode({"video": video}) if video else ""))
-    for port in PORTS:
+    back = update.resume()      # just updated: the window is waiting at the address the older copy had
+    for port in ([back["port"]] if back else []) + list(PORTS):
         try:
             app = App(port)
             break
@@ -396,12 +437,24 @@ def run(video=None, idle=180):
             continue
     else:
         app = App(0)
+    waiting = bool(back) and app.port == back["port"]
+    if back:
+        app.updated = {"to": back["to"], "done": back["done"]}
+        later = threading.Timer(60, update.clean)      # the installer needs a moment to let go of its own file
+        later.daemon = True
+        later.start()
+    if waiting:
+        app.token = back["token"]
     write_atomic(session, json.dumps({"port": app.port, "token": app.token}))
     threading.Thread(target=app.serve_forever, daemon=True).start()
-    open_window(app.url(video))
+    end = time.time() + 15
+    while waiting and not app.windows and time.time() < end:
+        time.sleep(0.2)
+    if not waiting or not app.windows:
+        open_window(app.url(video))
     last = time.time()
-    while app.busy or time.time() - app.last_seen < app.patience(idle):      # the window checks in every few seconds
-        time.sleep(5)
+    while not app.stop.is_set() and (app.busy or time.time() - app.last_seen < app.patience(idle)):      # the window checks in every few seconds
+        app.stop.wait(5)
         if time.time() - last > 30:      # the computer was asleep: give the window time to check in
             app.last_seen = time.time()
         last = time.time()

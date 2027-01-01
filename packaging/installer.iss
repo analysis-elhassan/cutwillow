@@ -36,3 +36,15 @@ Name: "{autodesktop}\Cutwillow"; Filename: "{app}\Cutwillow.exe"; Tasks: desktop
 Name: "{usersendto}\Cutwillow"; Filename: "{app}\Cutwillow.exe"; Tasks: sendto
 [Run]
 Filename: "{app}\Cutwillow.exe"; Description: "Open Cutwillow"; Flags: nowait postinstall skipifsilent
+[Code]
+{ "Update now" in the app runs this installer without a window and asks it to open the app again. This also happens when installing
+  didn't work, so that nobody is left without the app. }
+procedure DeinitializeSetup();
+var
+  App: String;
+  Code: Integer;
+begin
+  App := ExpandConstant('{param:REOPEN|}');
+  if (App <> '') and WizardSilent() and FileExists(App) then
+    Exec(App, '', ExtractFileDir(App), SW_SHOWNORMAL, ewNoWait, Code);
+end;
