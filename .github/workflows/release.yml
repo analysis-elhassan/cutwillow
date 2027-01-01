@@ -5,7 +5,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: ["packaging/**", "cutwillow/__init__.py", ".github/workflows/release.yml"]
+    paths: ["packaging/**", "cutwillow/__init__.py", "cutwillow/update.py", ".github/workflows/release.yml"]
 permissions:
   contents: read
 jobs:
@@ -57,6 +57,8 @@ jobs:
           if ($now -ne "Cutwillow $version") { throw "After updating it says: $now" }
           python packaging/check_app.py $app
           if ($LASTEXITCODE) { throw 'The updated app failed its check' }
+          python packaging/check_update.py $app dist/Cutwillow-Setup.exe
+          if ($LASTEXITCODE) { throw 'Update now failed' }
       - name: Keep the installer to try it
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v6

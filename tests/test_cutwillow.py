@@ -1,5 +1,5 @@
 """Run: python -m unittest discover -s tests   (the tests that compare videos need ffmpeg)"""
-import base64, contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
+import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cutwillow import check, cli, files, history, library, notes, project, server, setup, talk, update
@@ -548,6 +548,93 @@ class Server(Base):
                 self.assertEqual(json.loads(self.ask("/api/update", {"get": "app"})[1]), {"installer": True})
             page.assert_called_with(update.INSTALLER)
         self.assertEqual(self.app.patience(), 10)      # with the window closed, the installer can replace its files
+
+    def published(self, body=b"the new installer", tag="v99.0.0", digest=None, broken=False):
+        """A stand-in for GitHub on this computer, and an updater that has finished downloading from it."""
+        class Site(server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                d = json.dumps({"tag_name": tag, "assets": [{"name": "Cutwillow-Setup.exe", "size": len(body), "digest": digest or "sha256:" + hashlib.sha256(body).hexdigest()}]}).encode()
+                data = d if self.path == "/latest" else body[:5] if broken else body
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        site = server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+        self.addCleanup(site.server_close)
+        self.addCleanup(site.shutdown)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        with mock.patch.dict(os.environ, {"CUTWILLOW_TEST_UPDATE": str(site.server_address[1])}):
+            self.ask("/api/update", {"now": "start"})
+            return self.downloaded()
+
+    def downloaded(self):
+        end = time.time() + 10
+        while (d := json.loads(self.ask("/api/update/progress")[1]))["stage"] == "downloading" and time.time() < end:
+            time.sleep(0.02)
+        return d
+
+    def test_an_update_is_downloaded_only_when_asked_and_checked(self):
+        self.ask("/api/update", {"found": "v99.0.0"})
+        self.assertEqual(json.loads(self.ask("/api/update/progress")[1])["stage"], None)
+        self.assertFalse(os.path.exists(update._folder()))
+        d = self.published()
+        self.assertEqual((d["stage"], d["version"], d["got"]), ("ready", "99.0.0", 17))
+        self.assertEqual(files.stem(self.app.updater.path), "Cutwillow-Setup-99.0.0-1")
+        self.assertEqual(json.loads(self.ask("/api/update", {"now": "stop"})[1])["stage"], None)
+
+    def test_a_wrong_or_older_file_is_never_used(self):
+        for how in ({"digest": "sha256:" + "0" * 64}, {"digest": "none"}, {"broken": True}, {"tag": "v0.0.1"}, {"tag": "nightly"}):
+            d = self.published(**how)
+            self.assertEqual((d["stage"], self.app.updater.path), ("failed", None), how)
+            self.assertTrue(d["error"])
+            with mock.patch.object(update, "_run") as run:
+                self.assertEqual(self.ask("/api/update", {"now": "restart"})[0], 400)
+                run.assert_not_called()
+        with mock.patch.object(update, "_open", side_effect=OSError):
+            self.ask("/api/update", {"now": "start"})
+            self.assertIn("internet", self.downloaded()["error"])
+
+    def test_an_update_waits_for_work_and_then_hands_over(self):
+        self.published()
+        go = lambda: self.ask("/api/update", {"now": "restart"}, w="mine")
+        with mock.patch.object(update, "_run") as run:
+            self.ask("/api/ping", w="other")
+            self.assertIn(b"Another Cutwillow window", go()[1])
+            self.ask("/api/bye", w="other")
+            self.app.posts += 1      # a note being saved
+            self.assertIn(b"still busy", go()[1])
+            self.app.posts -= 1
+            self.app.silences = mock.Mock(busy=True)      # a video being written
+            self.assertIn(b"still busy", go()[1])
+            self.app.silences = mock.Mock(busy=False)
+            with mock.patch.object(update, "commands_running", return_value=True):
+                self.assertIn(b"Your assistant", go()[1])
+            run.assert_not_called()
+            self.assertFalse(self.app.closing.is_set())
+            self.assertEqual(go(), (200, b'{"closing": true}'))
+            run.assert_called_once()
+        self.assertTrue(self.app.stop.wait(2))
+        self.assertEqual(self.ask("/api/update", {"star": False})[0], 400)      # nothing can be saved any more
+        with mock.patch.object(update, "VERSION", "99.0.0"):
+            back = update.resume()
+        self.assertEqual((back["port"], back["token"], back["done"]), (self.app.port, self.app.token, True))
+        self.assertIsNone(update.resume())      # once
+
+    def test_an_installer_that_cannot_start_leaves_the_app_open(self):
+        self.published()
+        with mock.patch.object(update, "_run", side_effect=OSError):
+            self.assertEqual(self.ask("/api/update", {"now": "restart"})[0], 400)
+        self.assertEqual((self.app.updater.stage, self.app.closing.is_set(), self.app.stop.is_set(), update.resume()), ("failed", False, False, None))
+        self.assertEqual(self.ask("/api/update", {"star": False})[0], 200)
+        self.published()
+        with open(self.app.updater.path, "ab") as f:
+            f.write(b"!")
+        with mock.patch.object(update, "_run") as run:
+            self.assertIn(b"changed", self.ask("/api/update", {"now": "restart"})[1])
+            run.assert_not_called()
 
     def test_the_window_may_only_reach_github_for_the_version(self):
         with urllib.request.urlopen(self.app.url()) as r:

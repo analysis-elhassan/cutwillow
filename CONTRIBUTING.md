@@ -21,7 +21,7 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 | `cutwillow/library.py` | Saved requests and templates |
 | `cutwillow/setup.py` | The section added to an assistant's instructions |
 | `cutwillow/notes.py` | Review notes and stills |
-| `cutwillow/update.py` | The message about a new version. It shows only the first sentence of the release notes' first point, so make that one short and about what matters most to people |
+| `cutwillow/update.py` | The message about a new version, and Update now. It shows only the first sentence of the release notes' first point, so make that one short and about what matters most to people |
 | `cutwillow/server.py` | The local helper behind the window |
 | `cutwillow/cli.py` | Commands, and the guide for assistants |
 | `cutwillow/web/` | The window: plain HTML, CSS and JavaScript |

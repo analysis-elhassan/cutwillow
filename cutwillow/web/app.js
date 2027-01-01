@@ -1144,14 +1144,64 @@ async function checkNew(asked) {
 function tellNew(n, body) {
   const point = String(body || "").split("\n").find(x => /^[-*] /.test(x))?.slice(2).replace(/[`*]/g, "").trim().replace(/^(.+?[.!?])\s.*$/, "$1");
   news(`Cutwillow ${n} is ready`, [para(point || `You have ${updates.version}.`)],
-  { "Download": async () => {
-      const { installer } = await keep({ get: "app" });
-      if (!installer) return closeNews();
-      news("Your download has started", [el("ol", {}, el("li", { textContent: "Look for Cutwillow-Setup.exe in your browser's downloads." }), el("li", { textContent: "If Edge says it isn't commonly downloaded, point at the file and choose the three dots (...), then Keep. If it asks again, choose Show more or the small arrow, then Keep anyway." }), el("li", { textContent: "Close this window, then open that file." }), el("li", { textContent: "If Windows says it protected your PC, choose More info, then Run anyway." })), para("Your videos, notes and versions stay as they are.")], { "OK": closeNews });
-    },
+  { [updates.self ? "Update now" : "Download"]: updates.self ? () => updateNow(n) : byHand,
     "What's new": () => keep({ get: "notes" }) },
   () => { closeNews(); return keep({ later: n }); });
 }
+/* The normal download in the browser: for copies that can't replace themselves, and when Update now didn't work. */
+async function byHand() {
+  const { installer } = await keep({ get: "app" });
+  if (!installer) return closeNews();
+  news("Your download has started", [el("ol", {}, el("li", { textContent: "Look for Cutwillow-Setup.exe in your browser's downloads." }), el("li", { textContent: "If Edge says it isn't commonly downloaded, point at the file and choose the three dots (...), then Keep. If it asks again, choose Show more or the small arrow, then Keep anyway." }), el("li", { textContent: "Close this window, then open that file." }), el("li", { textContent: "If Windows says it protected your PC, choose More info, then Run anyway." })), para("Your videos, notes and versions stay as they are.")], { "OK": closeNews });
+}
+/* Update now: the helper downloads and checks the new version, then this window waits while it is installed. */
+let fetching = false, leaving = false;
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const unfinished = () => pendingAt !== null || talk ? "Finish your note first." : savingNote || touring() || document.querySelector("dialog[open]") || document.activeElement?.id === "why" ? "Finish what you're doing first." : "";
+async function updateNow(n) {
+  if (fetching) return;
+  fetching = true;
+  const shown = el("p"), bar = el("i"), show = () => news(`Downloading Cutwillow ${n}`, [shown, el("div", { className: "bar" }, bar)], {}, async () => { closeNews(); fetching = false; await keep({ now: "stop" }); });
+  const again = $("newBtn").onclick;
+  try {
+    let d = await keep({ now: "start" });
+    shown.textContent = "You can keep working."; show(); $("newBtn").onclick = show;
+    while (fetching && d.stage === "downloading") {
+      if (d.size) { n = d.version; $("newsTitle").textContent = `Downloading Cutwillow ${n}`; bar.style.width = d.got / d.size * 100 + "%"; shown.textContent = `${Math.floor(d.got / 1e6)} of ${size(d.size)}. You can keep working.`; }
+      await pause(500);
+      d = await call("api/update/progress");
+    }
+    if (!fetching) return void ($("newBtn").onclick = again);
+    if (d.stage !== "ready") throw new Error(d.error);
+    $("newBtn").onclick = () => readyNow(n, "");
+    if (unfinished() || !v.paused) readyNow(n, unfinished()); else await restartNow(n);
+  } catch (e) { $("newBtn").onclick = again; updateFailed(e.message); }
+  finally { fetching = false; }
+}
+const readyNow = (n, why) => news(`Cutwillow ${n} is downloaded`, [para(`${why} Cutwillow closes for a moment to install it, then opens again.`.trim())], { "Restart now": () => restartNow(n) }, closeNews);
+const updateFailed = why => news("The update didn't work", [para(`${why} You can download it in your browser instead. Nothing of yours has changed.`.trim())], { "Download": byHand }, closeNews);
+async function restartNow(n) {
+  const why = unfinished();
+  if (why) return readyNow(n, why);
+  closeNews(); v.pause(); a.pause();
+  $("updatingTitle").textContent = `Installing Cutwillow ${n}`; $("updating").showModal(); leaving = true;
+  try { await keep({ now: "restart" }); }
+  catch (e) {
+    const d = await call("api/update/progress").catch(() => null);      // no answer at all: the installer already closed the helper
+    if (d) { leaving = false; $("updating").close(); return d.stage === "ready" ? readyNow(n, e.message) : updateFailed(e.message); }
+  }
+  let gone = false;
+  for (const end = Date.now() + 300000; Date.now() < end; await pause(700)) {
+    try {
+      const r = await fetch(url("api/ping", { w: windowId }), { signal: AbortSignal.timeout(3000) }), d = await r.json();
+      if (gone || d.version !== updates.version) return location.reload();
+    } catch { gone = true; }
+  }
+  $("updatingTitle").textContent = "Cutwillow didn't come back";
+  $("updating").querySelector("p").textContent = "Close this window and open Cutwillow from its icon. If that doesn't work, download it again from cutwillow.com. Your videos, notes and versions are still there.";
+  $("updating").querySelector(".bar").hidden = true;
+}
+$("updating").addEventListener("cancel", e => e.preventDefault());
 /* Once ever, after a third version of the person's own video, and only while nothing is going on. */
 let lastTouch = performance.now();
 for (const kind of ["pointerdown", "pointermove", "keydown", "wheel"]) addEventListener(kind, () => { lastTouch = performance.now(); }, { passive: true, capture: true });
@@ -1203,6 +1253,7 @@ document.addEventListener("keydown", e => {
 
 /* Check in every few seconds: keeps the helper alive and shows versions and fixes an assistant just saved. */
 setInterval(async () => {
+  if (leaving) return;
   try {
     if (!info) return void await call("api/ping");
     maybeStar();
@@ -1223,19 +1274,21 @@ setInterval(async () => {
       const f = d.videos.find(f => !had.has(f.path) && !all().some(x => x.file === f.name));
       if (f) status(`A new video is in this folder: ${f.name}`, { "Open it": () => openPath(f.path) });
     }
-  } catch (e) { status(e.message); }
+  } catch (e) { if (!leaving) status(e.message); }
 }, 5000);
 
 (async () => {
   const { seen } = await call("api/tour");
   updates = await call("api/update");
   $("helpVersion").textContent = updates.version; $("updatesOn").checked = updates.on;
-  if (seen) checkNew().catch(() => {});      // not on the very first opening: that one starts with the tour, and is new anyway
+  const { updated } = updates, told = () => { if (updated?.done) status(`Cutwillow is now version ${updates.version}.`); };
+  if (seen) checkNew().catch(() => {}).then(() => { if (updated && !updated.done) updateFailed("The new version wasn't installed."); });      // not on the very first opening: that one starts with the tour, and is new anyway
   if (qs.get("video")) {
-    await openPath(qs.get("video"));
+    await openPath(qs.get("video")); told();
     if (!seen) startTour();
     return;
   }
+  told();
   if (!seen) startTour();
   const r = await call("api/recent");
   if (r.length) $("recent").replaceChildren("Recent videos", ...r.slice(0, 5).map(p => el("button", { textContent: base(p), title: p, onclick: () => openPath(p) })));

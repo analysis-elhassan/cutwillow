@@ -32,7 +32,7 @@
   <button id="helpStar"><b>Star Cutwillow on GitHub</b><small>Helps other people find it</small></button>
   <hr>
   <label><input type="checkbox" id="updatesOn"> Tell me about new versions</label>
-  <p>When it opens, Cutwillow asks GitHub for the newest version. Nothing about your videos is sent, and nothing installs by itself.</p>
+  <p>When it opens, Cutwillow asks GitHub for the newest version. Nothing about your videos is sent, and nothing is downloaded or installed until you press the button.</p>
 </div>
 
 <div id="empty">
@@ -106,6 +106,12 @@
   <div class="acts" id="newsActs"></div>
   <button id="newsShut" aria-label="Not now" title="Not now" hidden><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
 </section>
+
+<dialog id="updating" aria-labelledby="updatingTitle">
+  <h2 id="updatingTitle" tabindex="-1" autofocus></h2>
+  <p>This window comes back by itself in a moment. Your videos, notes and versions stay as they are.</p>
+  <div class="bar"><i></i></div>
+</dialog>
 
 <div id="tour" hidden>
   <div id="dim"></div>
