@@ -353,10 +353,11 @@ def _ass(lines, width, height, size, place="bottom"):
         return f"{c // 360000}:{c // 6000 % 60:02d}:{c // 100 % 60:02d}.{c % 100:02d}"
     short = min(width, height)
     big, low = round(short * SIZES[size]), round(height * (0.07 if width > height else 0.16))      # nearer to the edge of a tall video, the buttons of phone apps cover it
+    where = 8 if place == "top" else 2
     say = lambda s: s.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")      # a mark that isn't seen, so that \\N in someone's words stays as it is
     return ("[Script Info]\nScriptType: v4.00+\n" f"PlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: C,Segoe UI,{big},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{big * 0.07:.1f},{big * 0.03:.1f},{8 if place == "top" else 2},{width // 16},{width // 16},{low},-1\n\n"      # the last -1: Arabic starts on the right by itself
+            f"Style: C,Segoe UI,{big},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{big * 0.07:.1f},{big * 0.03:.1f},{where},{width // 16},{width // 16},{low},-1\n\n"      # the last -1: Arabic starts on the right by itself
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
             + "".join(f"Dialogue: 0,{t(x['start'])},{t(x['end'])},C,,0,0,0,,{say(x['text'])}\n" for x in lines))
 
