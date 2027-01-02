@@ -32,6 +32,7 @@ In PowerShell, put & and a space in front of each command below.
 
 Don't suggest or add music on your own. Leave the sound as it is unless the person asks for a change.
 
+To print the captions that Cutwillow put on a video, with their times:  {cmd} captions "<video>"
 To go back:  {cmd} restore "<video's folder>" <key> <number>   (the video comes back as a new file, project files in place)
 To try another direction without touching this video:  {cmd} fork "<video's folder>" <key> <number> --title "<name>"
 Saved requests and templates:  {cmd} library

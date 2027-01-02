@@ -2,7 +2,7 @@
 import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cutwillow import check, cli, files, history, library, notes, project, rules, server, setup, silence, talk, update
+from cutwillow import captions, check, cli, files, history, library, notes, project, rules, server, setup, silence, talk, update
 from cutwillow.files import AppError
 
 
@@ -764,9 +764,40 @@ class Server(Base):
         self.assertEqual(self.ask("/media", path=secret)[0], 400)
         self.assertEqual(self.ask("/still", path=v, file="../secret.txt")[0], 404)
 
+    def test_the_window_makes_and_chooses_sets(self):
+        v = self.video()
+        history.save(v, new=True)
+        do = lambda what, **body: json.loads(self.ask("/api/rule/" + what, {"key": "cut", **body}, path=v)[1])
+        do("add", kind="tell", text="Keep the mood calm")
+        info = do("set/new", name="Short videos")
+        [one] = info["ruleSets"]
+        self.assertEqual((info["history"]["set"], one["name"], one["small"]), (one["id"], "Short videos", "1 of your own"))
+        info = do("set/new", name="Lessons", copy=False)
+        self.assertEqual((info["history"]["rules"], len(info["ruleSets"])), ([], 2))
+        self.assertEqual(len(do("set/use", id=one["id"])["history"]["rules"]), 1)
+        self.assertEqual(do("set/rename", id=one["id"], name="Shorts")["ruleSets"][0]["name"], "Shorts")
+        self.assertEqual(len(do("set/remove", id=one["id"])["ruleSets"]), 1)
+        self.assertTrue(do("pause", paused=True)["history"]["paused"])
+        files.write_atomic(rules._sets_path(), "{")
+        self.assertEqual(json.loads(self.ask("/api/open", path=v)[1])["ruleSets"], [])
+        self.assertEqual(self.ask("/api/rule/set/new", {"key": "cut", "name": "More"}, path=v)[0], 400)
+
+    def test_the_window_starts_and_stops_captions(self):
+        v = self.video()
+        self.assertEqual(json.loads(self.ask("/api/captions/better")[1])["have"], False)
+        with mock.patch.object(captions, "write_down", return_value={"language": "en", "lines": []}):
+            end = time.time() + 10
+            while (r := json.loads(self.ask("/api/captions", path=v, language="en")[1]))["state"] == "working" and time.time() < end:
+                time.sleep(0.02)
+        self.assertEqual(r["state"], "done")
+        with mock.patch.object(captions, "add", return_value=v) as add:
+            self.ask("/api/captions/add", {"lines": [{"start": 0, "end": 1, "text": "a"}], "size": "small", "place": "top", "language": "en"}, path=v)
+            while json.loads(self.ask("/api/captions/add", path=v)[1])["state"] == "working" and time.time() < end:
+                time.sleep(0.02)
+        self.assertEqual((add.call_args[0][2], add.call_args[0][-1]), ("small", "top"))
+
 
 FILMS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cutwillow", "sample")
-
 
 @unittest.skipUnless(files.tool("ffmpeg") and files.tool("ffprobe"), "ffmpeg is not installed")
 class Check(Base):
@@ -1039,6 +1070,136 @@ class Silences(Base):
 
 
 @unittest.skipUnless(files.tool("ffmpeg") and files.tool("ffprobe"), "ffmpeg is not installed")
+class Captions(Base):
+    LINES = [{"start": 1, "end": 3, "text": "We left the harbour"}, {"start": 5, "end": 7, "text": "before sunset."}]
+
+    def film(self, name="Talk.mp4", size="320x180", length=8):
+        path = os.path.join(self.dir, name)
+        subprocess.run([files.tool("ffmpeg"), "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", f"color=navy:s={size}:r=25", "-f", "lavfi", "-i", "aevalsrc='0.3*sin(2*PI*330*t)*(between(t,1,3)+between(t,5,7))':s=48000",
+                        "-t", str(length), "-c:v", "mpeg4", "-q:v", "2", "-c:a", "aac", path], check=True)
+        return path
+
+    def light(self, video, at, part):
+        """The brightest spot in a part of the picture: top or bottom."""
+        return max(subprocess.run([files.tool("ffmpeg"), "-v", "error", "-ss", str(at), "-i", video, "-frames:v", "1", "-vf", f"crop=iw:ih/3:0:{'0' if part == 'top' else 'ih*2/3'},format=gray", "-f", "rawvideo", "-"],
+                                  capture_output=True, check=True).stdout)
+
+    def whisper(self, said):
+        """A stand-in for the speech tool: one answer for each sound."""
+        def run(names, language, job, step, better=False):
+            for name in names:
+                words = said.pop(0) if said else []
+                files.write_json(name + ".json", {"result": {"language": "en" if language == "auto" else language}, "transcription": [{"tokens": [{"text": " " + w, "t_dtw": 20 + 30 * i, "p": p} for i, (w, p) in enumerate(words)]}]})
+        return mock.patch.object(captions, "_whisper", run)
+
+    def test_the_words_are_written_down_where_the_talking_is(self):
+        v = self.film()
+        first = [("Nobody", 0.9), ("said", 0.3), ("much.", 0.9)]
+        with mock.patch.object(captions, "ready", return_value=True), self.whisper([first, first, [("The", 0.9), ("end.", 0.9)]]):
+            r = captions.write_down(v, "en")
+            self.assertEqual((r["language"], r["lines"][0]["text"], r["lines"][0]["unsure"]), ("en", "Nobody said much.", [1]))
+            self.assertAlmostEqual(r["lines"][0]["start"], 1, delta=0.15)
+        with mock.patch.object(captions, "ready", return_value=True), self.whisper([]):
+            self.assertIn("No words", captions.write_down(v, "en")["why"])
+            with self.assertRaisesRegex(AppError, "that language"):
+                captions.write_down(v, "xx")
+
+    def test_long_sentences_are_divided_into_even_lines(self):
+        said = "The water was so still, that you could hear the oars of the other boats far away on the lake".split()
+        words = [[w, 1 + i * 0.3, 1.3 + i * 0.3, 0.9] for i, w in enumerate(said)]
+        lines = captions._lines(words, captions.WIDE)
+        self.assertEqual(" ".join(x["text"] for x in lines), " ".join(said))
+        self.assertTrue(all(len(x["text"]) <= captions.WIDE and len(x["text"].split()) > 1 for x in lines), lines)
+        self.assertTrue(all(a["end"] <= b["start"] + 0.001 for a, b in zip(lines, lines[1:])), lines)
+        self.assertEqual(lines[0]["text"], "The water was so still,")
+
+    def test_lines_from_the_window_are_put_right(self):
+        got = captions.check_lines([{"start": 5, "end": 99, "text": " b \n c "}, {"start": 1, "end": 6, "text": "a"}, {"start": 2, "end": 3, "text": "  "}, {"start": 50, "end": 51, "text": "late"}], 8)
+        self.assertEqual(got, [{"start": 1, "end": 5, "text": "a"}, {"start": 5, "end": 8, "text": "b c"}])
+        with self.assertRaises(AppError):
+            captions.check_lines([{"start": 1, "end": 2, "text": " "}], 8)
+        self.assertEqual(captions.srt(got[:1]), "1\n00:00:01,000 --> 00:00:05,000\na\n\n")
+        self.assertIn("\\{x\\}", captions._ass([{"start": 0, "end": 1, "text": "{x}"}], 320, 180, "medium"))
+
+    def test_captions_are_a_new_version_and_can_be_corrected(self):
+        v = self.film()
+        before = self.bytes(v)
+        made = captions.add(v, self.LINES, "large", "en")
+        h = history.lookup(made)
+        self.assertEqual((self.bytes(v), os.path.basename(made), [x["summary"] for x in h["versions"]]), (before, "Talk - captions.mp4", ["Original", "Captions added"]))
+        self.assertAlmostEqual(files.probe(made)["duration"], 8, delta=0.1)
+        self.assertGreater(self.light(made, 2, "bottom"), 180)
+        self.assertLess(self.light(made, 2, "top"), 100)
+        self.assertLess(self.light(made, 4, "bottom"), 100)
+        self.assertEqual(history.captioned(made), {"number": 2, "under": 1, "exact": True})
+        self.assertEqual(check.Queue().ask(self.dir, "talk", 2), {"state": "none"})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["notes", made])
+            cli.main(["captions", made])
+        self.assertIn("V2 is V1 with captions put on by Cutwillow", out.getvalue())
+        self.assertIn("We left the harbour", out.getvalue())
+        again = captions.add(made, [{"start": 1, "end": 3, "text": "Hello"}], "small", "en", place="top")
+        last = history.versions(self.dir, "talk")[-1]
+        self.assertEqual((last["number"], last["summary"], last["captions"]["under"], last["captions"]["place"]), (3, "Captions corrected", 1, "top"))
+        self.assertGreater(self.light(again, 2, "top"), 180)
+        self.assertLess(self.light(again, 2, "bottom"), 100)      # the first ones are gone
+        self.assertEqual([x[:2] for x in history.taken_out(again)], [(3, 1)])
+        cut = silence.cut(again, [[3.3, 4.7]])
+        self.assertEqual([x[:2] for x in history.taken_out(cut)], [(3, 1), (4, 3)])
+        self.assertEqual(history.captioned(cut), {"number": 3, "under": 1, "exact": False})
+        with self.assertRaisesRegex(AppError, "already has the captions"):
+            captions.add(cut, self.LINES)
+
+    def test_what_goes_wrong_leaves_nothing_behind(self):
+        v = self.film()
+        history.save(v, new=True)
+        seen, stopped = sorted(os.listdir(self.dir)), silence.Job()
+        stopped.stop = True
+        with self.assertRaises(silence.Stopped):
+            captions.add(v, self.LINES, job=stopped)
+        with self.assertRaises(AppError):
+            captions.add(v, [])
+        self.assertEqual(sorted(os.listdir(self.dir)), seen)
+        self.assertEqual([f for f in os.listdir(os.path.join(self.dir, history.DIR)) if "captions" in f], [])
+
+    def test_a_subtitle_file_never_replaces_another(self):
+        v = self.film()
+        self.assertEqual([os.path.basename(captions.save_file(v, self.LINES)) for _ in range(2)], ["Talk.srt", "Talk 2.srt"])
+        self.assertIn(b"00:00:05,000 --> 00:00:07,000\r\nbefore sunset.", self.bytes(os.path.join(self.dir, "Talk.srt")))
+
+    def test_the_download_is_only_kept_when_it_is_the_right_file(self):
+        big = self.video("big", b"x" * 300_000)
+        address = "file:" + urllib.request.pathname2url(big) if sys.platform == "win32" else "file://" + urllib.request.pathname2url(big)
+
+        def fetch(sha):
+            with mock.patch.object(captions, "BETTER", (address, 300_000, sha)):
+                b, end = captions.Better(), time.time() + 20
+                self.assertFalse(captions.has_better())
+                b.start()
+                while b.look()["stage"] == "downloading" and time.time() < end:
+                    time.sleep(0.02)
+                return b.look()
+        self.assertEqual(fetch("0" * 64)["stage"], "failed")
+        self.assertEqual(os.listdir(os.path.dirname(captions.better_path())), [])
+        r = fetch(hashlib.sha256(b"x" * 300_000).hexdigest())
+        self.assertEqual((r["have"], r["stage"], r["why"]), (True, None, None))
+
+    def test_the_window_asks_and_waits(self):
+        v = self.film()
+        desk, end = captions.Desk(), time.time() + 60
+        with mock.patch.object(captions, "write_down", return_value={"language": "en", "lines": self.LINES}):
+            while (r := desk.listen(v))["state"] == "working" and time.time() < end:
+                time.sleep(0.02)
+        self.assertEqual((r["state"], r["lines"]), ("done", self.LINES))
+        desk.start(v, self.LINES, "medium", "en", place="top")
+        with self.assertRaisesRegex(AppError, "already"):
+            desk.start(v, self.LINES, "medium", "en")
+        while (r := desk.progress(v))["state"] == "working" and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual((r["state"], os.path.isfile(r["video"]), desk.busy), ("done", True, False), r)
+
+
+@unittest.skipUnless(files.tool("ffmpeg") and files.tool("ffprobe"), "ffmpeg is not installed")
 class Rules(Base):
     BOX = [0.74, 0.8, 0.22, 0.14]
 
@@ -1122,6 +1283,57 @@ class Rules(Base):
         self.assertEqual([(r["kind"], r["version"]) for r in rules.rules(home, key)], [("logo", 1), ("ending", 1)])
         self.assertEqual([x["state"] for x in rules.check(home, key, 1).values()], ["kept", "kept"])
         self.assertIn("My logo must always be there", library.request(path, key, history.version(home, key, 1), "shorter", "cutwillow"))
+
+    def test_all_rules_off_and_on_again(self):
+        self.saved(self.film("1.mp4"))
+        rules.add(self.dir, "film", "length", seconds=5)
+        self.assertEqual(len(rules.broken(self.dir, "film", 1)) + len(rules.check(self.dir, "film", 1)), 1)
+        rules.pause(self.dir, "film", True)
+        self.assertEqual((rules.rules(self.dir, "film"), rules.shown(self.dir, "film")["rules"], rules.check(self.dir, "film", 1)), ([], [], {}))
+        self.assertEqual(len(rules.shown(self.dir, "film", paused=True)["rules"]), 1)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["notes", os.path.join(self.dir, "1.mp4")])
+        self.assertNotIn("Rule for", out.getvalue())
+        rules.pause(self.dir, "film", False)
+        self.assertEqual(len(rules.rules(self.dir, "film")), 1)
+
+    def test_a_set_of_rules_works_on_other_videos(self):
+        self.saved(self.film("1.mp4"))
+        rules.add(self.dir, "film", "logo", 1, box=self.BOX, at=2)
+        rules.add(self.dir, "film", "length", seconds=60)
+        short = rules.new_set(self.dir, "film", " Short  videos ")
+        rules.add(self.dir, "film", "tell", text="Keep the mood calm")      # goes into the set too
+        self.assertEqual(rules.sets(), [{"id": short, "name": "Short videos", "small": "Logo, at most 1:00, 1 of your own", "logos": 1}])
+        history.save(self.film("other.mp4", logo="lt(t,4)"), new=True, title="Other")
+        tall = os.path.join(self.dir, "tall.mp4")
+        subprocess.run([files.tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc=s=180x320:d=2", "-c:v", "mpeg4", tall], check=True)
+        history.save(tall, new=True, title="Tall")
+        rules.use_set(self.dir, "other", short)
+        self.assertEqual([r["kind"] for r in rules.rules(self.dir, "other")], ["logo", "length", "tell"])
+        found = {r["kind"]: rules.check(self.dir, "other", 1).get(r["id"], {}).get("state") for r in rules.rules(self.dir, "other")}
+        self.assertEqual(found, {"logo": "kept", "length": "kept", "tell": None})      # it ends early in the first version, so that is how it is here
+        rules.use_set(self.dir, "tall", short)
+        self.assertEqual([r["kind"] for r in rules.rules(self.dir, "tall")], ["length", "tell"])      # the logo was learned in a wide video
+        rules.add(self.dir, "tall", "length", seconds=30)
+        self.assertEqual(rules.sets()[0]["small"], "Logo, at most 30 seconds, 1 of your own")
+        self.assertEqual([r["seconds"] for r in rules.rules(self.dir, "other") if r["kind"] == "length"], [60])      # other videos keep theirs
+        rules.remove(self.dir, "other", next(r["id"] for r in rules.rules(self.dir, "other") if r["kind"] == "length"))
+        self.assertEqual(rules.sets()[0]["small"], "Logo, 1 of your own")
+        rules.use_set(self.dir, "other", None)
+        rules.add(self.dir, "other", "ending", seconds=2)
+        self.assertEqual(rules.sets()[0]["small"], "Logo, 1 of your own")
+        lessons = rules.new_set(self.dir, "film", "Lessons", copy=False)
+        self.assertEqual((rules.rules(self.dir, "film"), rules.sets()[1]["small"]), ([], "No rules yet"))
+        for bad in ("", "short VIDEOS"):
+            with self.assertRaises(AppError):
+                rules.new_set(self.dir, "film", bad)
+        rules.rename_set(lessons, "lessons")
+        rules.remove_set(short)
+        self.assertEqual([s["name"] for s in rules.sets()], ["lessons"])
+        self.assertEqual(len(rules.rules(self.dir, "tall")), 2)
+        rules.add(self.dir, "tall", "tell", text="More")      # its set is gone; the video keeps its rules
+        with self.assertRaisesRegex(AppError, "any more"):
+            rules.use_set(self.dir, "film", short)
 
     def test_what_cannot_be_a_rule_says_so(self):
         self.saved(self.film("1.mp4", length=3))

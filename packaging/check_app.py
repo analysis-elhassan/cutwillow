@@ -63,6 +63,23 @@ with tempfile.TemporaryDirectory() as d:
         with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{s['port']}/api/talk?t={s['token']}", data=json.dumps({"sound": sound}).encode()), timeout=120) as r:
             said = json.load(r)["text"]
         assert "caption" in said.lower(), "the Talk button heard: " + said
+        # the same voice in a video: its words are written down and put on the picture
+        spoken = os.path.join(d, "spoken", "Spoken.mp4")
+        os.mkdir(os.path.dirname(spoken))
+        subprocess.run([os.path.join(app, "_internal", "cutwillow", "ffmpeg", "ffmpeg.exe"), "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30", "-i", words, "-af", "adelay=1000,apad=pad_dur=1", "-shortest", "-t", "6", "-c:v", "mpeg4", spoken], check=True)
+        talk = spoken
+
+        def wait(route, start=None):
+            r, end = ask(route, start), time.time() + 120
+            while r["state"] == "working" and time.time() < end:
+                time.sleep(0.3)
+                r = ask(route)
+            assert r["state"] == "done", f"{route} said {r}"
+            return r
+        lines = wait("/api/captions")["lines"]
+        assert "caption" in " ".join(x["text"] for x in lines).lower() and lines[0]["start"] > 0.8, f"the captions heard: {lines}"
+        made = wait("/api/captions/add", {"lines": [{k: x[k] for k in ("start", "end", "text")} for x in lines], "size": "medium", "language": "en", "place": "top"})["video"]
+        assert "Captions added" in cli("log", os.path.dirname(spoken)) and "-->" in cli("captions", made), "adding captions"
         for page, want in (("/", b"Cutwillow"), ("/app.js", b"compare"), ("/icon.svg", b"<svg"), ("/api/update", b'"on": true'), ("/api/open", b'"current": 2')):
             q = urllib.parse.urlencode({"t": s["token"], "path": video})
             with urllib.request.urlopen(f"http://127.0.0.1:{s['port']}{page}?{q}", timeout=10) as r:

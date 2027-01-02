@@ -23,7 +23,7 @@ A willow can grow a whole new tree from one cutting. Your video can grow from an
 
 <p align="center"><img src="assets/screenshot.jpg" alt="The Cutwillow window: versions as a tree on the left, the video with its changes and notes in the middle, and what was asked on the right" width="860"></p>
 
-Your assistant makes the creative edits; Cutwillow carries your feedback and remembers the results. The one thing it cuts itself is long silences, when you ask for it.
+Your assistant makes the creative edits; Cutwillow carries your feedback and remembers the results. Two simple jobs it does itself, when you ask for them: cutting long silences and adding captions.
 
 > **Early release.** It has been tested on Windows 11 with short clips and a real seven-minute video, and on Linux with a made-up one-hour video. 4K hasn't been tested. Keep your own copy of anything you can't lose.
 
@@ -45,7 +45,7 @@ With Python 3.10 or newer, and nothing else to install:
 
     python cutwillow.pyw
 
-For the **Talk** button, also run this once. It fetches the free speech tool (about 65 MB) from its authors and checks it:
+For the **Talk** button and captions, also run this once. It fetches the free speech tool (about 65 MB) from its authors and checks it:
 
     python packaging/get_speech.py
 
@@ -85,6 +85,7 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 | `notes "video.mp4"` | Lists open notes, their stills and what was drawn on them |
 | `save "new.mp4" --video <key> --prompt "..."` | Keeps a video as the next version |
 | `check "folder" <key>` | Compares the newest version with the one before, and holds it to your rules |
+| `captions "video.mp4"` | Prints the captions that Cutwillow put on a video |
 | `save ... --made "..."` | Adds how it was made: assistant, model and settings |
 | `save ... --project "folder"` | Keeps the project files too (remembered next time) |
 | `log "folder"` | Lists versions, newest first |
@@ -102,11 +103,21 @@ Your assistant learns these from `guide`. In the installed app, use `cutwillow-c
 - **Keep my ending.** The picture and sound of the last seconds are compared with the version you made the rule on. Something very small, or on screen for a moment, can be missed.
 - **Never longer than** a time you choose.
 
-Anything else you write goes to your assistant only. Under a broken rule, **It's fine here** accepts it for that version.
+Under **Write your own rules** you can add as many as you need. Those go to your assistant only; Cutwillow can't check them.
+
+Do you make different kinds of videos? Press **Rules for** and give your rules a name, such as "Short videos". Then you can choose that set on any other video. A change you make goes into the set too, and other videos keep the rules they have. A logo that was learned in a wide video is left out in a tall one, so draw the box there once more. The switch at the top turns all rules of a video off, and keeps them for later.
+
+Under a broken rule, **It's fine here** accepts it for that version.
 
 ### Cutting silences
 
 **Cut silences**, under **Quick edits** below the video, shows the pauses longer than half a second, one second or two. Untick the ones you want to keep, and play the result before you decide. Cutwillow keeps your video as a version if it isn't one yet, then writes a new file and saves it as the next version; the video you had doesn't change. It needs no AI and works on your computer. The whole video is written again, so a one-hour video can take a quarter of an hour or more, and only its first sound track is kept. A pause with other sound in it, such as loud traffic, isn't found.
+
+### Adding captions
+
+**Add captions**, also under **Quick edits**, writes down what is said, on your computer. Read every line, click one to hear it, and type over what is wrong. Yellow words are the ones it was unsure about; others can be wrong too. If words are missing, stop where they begin and press **Add a missing line**. Choose a size and a place, and Cutwillow writes a new file with the captions on the picture and saves it as the next version. Your video before that doesn't change, and **Correct captions** lets you fix the words again later. **Save as a subtitle file** writes an `.srt` file for YouTube and other programs.
+
+It was tested in English, Spanish, Portuguese, German, Indonesian, Turkish, French, Arabic and Urdu. In our tests about one word in ten was wrong in English and Spanish, and more in the others. For those, a button offers a larger speech model: a download of 190 MB from huggingface.co, once. Cutwillow checks that it is exactly the file it was tested with. Nothing about your video is sent.
 
 ### What the check can and can't tell
 
@@ -141,4 +152,4 @@ Cutwillow is an independent project. The idea of version control for AI-edited v
 
 Cutwillow uses FFmpeg, licensed under the LGPL version 3, as a separate program. Its [source code](https://github.com/FFmpeg/FFmpeg/tree/7adfbe40dc) is also attached to each release.
 
-The Talk button uses whisper.cpp and OpenAI's Whisper model, both MIT. See [THIRD-PARTY.md](THIRD-PARTY.md).
+The Talk button and captions use whisper.cpp and OpenAI's Whisper model, both MIT. See [THIRD-PARTY.md](THIRD-PARTY.md).

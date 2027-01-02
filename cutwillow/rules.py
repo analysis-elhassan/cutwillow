@@ -2,13 +2,15 @@
 new version on this computer: a logo that is always there, an ending that stays the same, and a longest length.
 
 <folder>/.cutwillow/videos/<key>/rules.json keeps them, and checks/0002-rules.json what was found; that is made again when missing.
+rule-sets.json, with the settings of Cutwillow, keeps the sets that a person named, for use on any video. A video has its own
+copy of the rules; its `set` says where they came from, and a change on that video goes into the set too.
 
 A logo is learned from the place the person draws a box around: the edges in it that stay the same while the picture behind
 them moves. Every quarter second, those edges must be there again. So a logo that is faded or cut off in part can still
 count as there, and one that can't be told from the picture behind it counts as not seen."""
 import base64, contextlib, math, operator, os, re, struct, subprocess, threading, time, uuid
 from . import check as checking, history
-from .files import AppError, clock, lock, probe, read_json, tool, write_json
+from .files import AppError, clock, data_dir, lock, probe, read_json, tool, write_json
 from .project import SECRET_TEXT
 
 FORMAT = 1            # raise it when the checking changes, so old results are made again
@@ -34,14 +36,14 @@ def _path(folder, key):
 
 
 def _load(folder, key):
-    """-> {rules: [...], fine: {version: [ids]}, paused: whether the person switched them all off for now}"""
+    """-> {rules: [...], fine: {version: [ids]}, paused: whether the person switched them all off for now, set: the id of the set they belong to, or None}"""
     try:
         d = read_json(_path(folder, key))
     except FileNotFoundError:
-        return {"rules": [], "fine": {}, "paused": False}
+        return {"rules": [], "fine": {}, "paused": False, "set": None}
     except ValueError:
         raise AppError(f"The rules of this video can't be read. They are in {_path(folder, key)}.")
-    return {"rules": [r for r in d.get("rules", []) if r.get("kind") in KINDS], "fine": d.get("fine", {}), "paused": d.get("paused") is True}
+    return {"rules": [r for r in d.get("rules", []) if r.get("kind") in KINDS], "fine": d.get("fine", {}), "paused": d.get("paused") is True, "set": d.get("set")}
 
 
 @contextlib.contextmanager
@@ -91,7 +93,7 @@ def shown(folder, key, paused=False):
     """The rules for the window and the assistant, without what was learned. paused: also when they are switched off"""
     d = _load(folder, key)
     out = [{**{k: r[k] for k in ("id", "kind", "version", "box", "seconds") if k in r}, **dict(zip(("title", "small", "ask"), words(r)))} for r in d["rules"] if paused or not d["paused"]]
-    return {"rules": out, "fine": d["fine"], "paused": d["paused"]}
+    return {"rules": out, "fine": d["fine"], "paused": d["paused"], "set": d["set"]}
 
 
 def add(folder, key, kind, number=None, text=None, seconds=None, box=None, at=0):
@@ -120,14 +122,20 @@ def add(folder, key, kind, number=None, text=None, seconds=None, box=None, at=0)
             raise AppError("This video is shorter than that.")
     if kind == "logo":
         r["box"] = _box(box)
-        r["learned"] = _learn(_kept(folder, v), r["box"], float(at or 0))
+        r["learned"], r["shape"] = _learn(_kept(folder, v), r["box"], float(at or 0)), _wide(_kept(folder, v))
     with _change(folder, key) as d:
         if len(d["rules"]) >= MOST:
             raise AppError(f"A video can have up to {MOST} rules. Remove one first.")
-        if kind in ("ending", "length"):      # there is one of each
-            d["rules"] = [x for x in d["rules"] if x["kind"] != kind]
-        d["rules"].append(r)
+        _put(d["rules"], r)
+        mine = d["set"]
+    _in_set(mine, lambda s: _put(s["rules"], _bare(r)))
     return r
+
+
+def _put(rules, r):
+    if r["kind"] in ("ending", "length"):      # there is one of each
+        rules[:] = [x for x in rules if x["kind"] != r["kind"]]
+    rules.append(r)
 
 
 def _change_one(folder, key, id, run):
@@ -136,10 +144,13 @@ def _change_one(folder, key, id, run):
         if not r:
             raise AppError("That rule isn't there any more.")
         run(d, r)
+        return r, d["set"]
 
 
 def remove(folder, key, id):
-    _change_one(folder, key, id, lambda d, r: d["rules"].remove(r))
+    r, mine = _change_one(folder, key, id, lambda d, r: d["rules"].remove(r))
+    one = r["kind"] in ("ending", "length")      # it can have another number in the set by now
+    _in_set(mine, lambda s: s.update(rules=[x for x in s["rules"] if x["id"] != id and not (one and x["kind"] == r["kind"])]))
 
 
 def fine(folder, key, id, number, on=True):
@@ -166,7 +177,107 @@ def carry(folder, key, to, new_key):
     """A separate video keeps the rules. Its first version is the one to go by from then on."""
     d = _load(folder, key)
     if d["rules"]:
-        write_json(_path(to, new_key), {"format": 1, "rules": [{**r, "version": 1} for r in d["rules"]], "fine": {}, "paused": d["paused"]})
+        write_json(_path(to, new_key), {"format": 1, "rules": [{**r, "version": 1} for r in d["rules"]], "fine": {}, "paused": d["paused"], "set": d["set"]})
+
+
+# ---------- sets: the same rules for every video of one kind
+
+def _sets_path():
+    return os.path.join(data_dir(), "rule-sets.json")
+
+
+def _sets():
+    try:
+        return read_json(_sets_path())["sets"]
+    except FileNotFoundError:
+        return []
+    except (ValueError, KeyError, TypeError):
+        raise AppError(f"Your sets of rules can't be read. They are in {_sets_path()}. Nothing in it was changed.")
+
+
+@contextlib.contextmanager
+def _change_sets():
+    with lock(_sets_path() + ".lock"):
+        now = _sets()
+        yield now
+        write_json(_sets_path(), {"format": 1, "sets": now})
+
+
+def _in_set(id, run):
+    """Change one set. One that was removed is left alone."""
+    if id and any(s["id"] == id for s in _sets()):
+        with _change_sets() as now:
+            for s in now:
+                if s["id"] == id:
+                    run(s)
+
+
+def _bare(r):
+    """A rule without what belongs to one video."""
+    return {k: x for k, x in r.items() if k not in ("version", "skip")}
+
+
+def sets():
+    """For the window: [{id, name, small, logos}]"""
+    out = []
+    for s in _sets():
+        kinds = [r["kind"] for r in s["rules"]]
+        long, tell = next((r["seconds"] for r in s["rules"] if r["kind"] == "length"), None), kinds.count("tell")
+        what = ["logo"] * ("logo" in kinds) + ["ending"] * ("ending" in kinds) + ([f"at most {_long(long)}"] if long else []) + [f"{tell} of your own"] * bool(tell)
+        small = ", ".join(what) or "no rules yet"
+        out.append({"id": s["id"], "name": s["name"], "small": small[0].upper() + small[1:], "logos": kinds.count("logo")})
+    return out
+
+
+def _name(name, now, me=None):
+    name = re.sub(r"\s+", " ", str(name or "")).strip()[:40]
+    if not name:
+        raise AppError("Give the set a name.")
+    if any(s["name"].lower() == name.lower() and s["id"] != me for s in now):
+        raise AppError(f"You already have a set called '{name}'. Choose another name.")
+    return name
+
+
+def new_set(folder, key, name, copy=True):
+    """A new set for this video. copy: it starts with the rules that the video has now; otherwise both start empty."""
+    with _change(folder, key) as d, _change_sets() as now:
+        s = {"id": uuid.uuid4().hex[:8], "name": _name(name, now), "rules": [_bare(r) for r in d["rules"]] if copy else []}
+        now.append(s)
+        d["set"] = s["id"]
+        if not copy:
+            d["rules"] = []
+    return s["id"]
+
+
+def use_set(folder, key, id, number=None):
+    """The rules of a set take the place of the rules of this video, and hold from this version on. No id: the video keeps
+    its rules, and changes to them stay with this video."""
+    if not id:
+        with _change(folder, key) as d:
+            d["set"] = None
+        return
+    s = next((s for s in _sets() if s["id"] == id), None)
+    if not s:
+        raise AppError("That set of rules isn't there any more.")
+    v = history.version(folder, key, number or history.versions(folder, key)[-1]["number"])
+    wide = _wide(_kept(folder, v)) if any(r["kind"] == "logo" for r in s["rules"]) else 0
+    # A logo that was learned in a wide video has another place and size in a tall one.
+    fits = [r for r in s["rules"] if r["kind"] != "logo" or abs(r.get("shape", 0) / wide - 1) < 0.02]
+    with _change(folder, key) as d:
+        d["rules"], d["set"] = [{**r, "version": v["number"]} for r in fits], id
+
+
+def rename_set(id, name):
+    with _change_sets() as now:
+        for s in now:
+            if s["id"] == id:
+                s["name"] = _name(name, now, id)
+
+
+def remove_set(id):
+    """Videos that use it keep their rules."""
+    with _change_sets() as now:
+        now[:] = [s for s in now if s["id"] != id]
 
 
 # ---------- looking at the video
@@ -222,6 +333,12 @@ def _looks(path, box, size, since=0, lasting=None):
         run.kill()
         run.stdout.close()
         run.wait()
+
+
+def _wide(path):
+    """How wide the picture is for its height."""
+    info = probe(path)
+    return round((info.get("width") or 16) / (info.get("height") or 9), 4)
 
 
 def _shape(path, box):

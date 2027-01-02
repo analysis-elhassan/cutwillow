@@ -2,8 +2,13 @@
 
 ## Next version
 
-- New: My rules. Say once what must hold in every version, and Cutwillow checks it: your logo is always there, your ending stays the same, and the video never gets longer than you want. You see what broke and where, and the next request tells your assistant to put it right.
-- You can also write rules in your own words. They go to your assistant with every request, and Cutwillow says that it can't check those.
+- New: Add captions, in the Quick edits row. Cutwillow writes down what is said, you read and correct the words, and it puts them on the picture as the next version. Free, and on your computer. It was tested in English, Spanish, Portuguese, German, Indonesian, Turkish, French, Arabic and Urdu. It makes mistakes, so read every line.
+- Captions come in three sizes, at the top or the bottom. You can add a line that was missed, correct them again later, or save them as a subtitle file (.srt).
+- For languages other than English and Spanish there is an optional download (190 MB, once) that got more words right in our tests. Nothing is downloaded until you press the button.
+- New: My rules. Switch on what must stay in every version, and Cutwillow checks it: your logo is always there, your ending stays the same, and the video never gets longer than you want. You see what broke and where, and the next request tells your assistant to put it right.
+- You can also write rules in your own words, as many as you need. They go to your assistant with every request, and Cutwillow says that it can't check those.
+- Keep sets of rules with a name, such as Short videos and Lessons, and choose one for any video. One switch turns all rules of a video off and on again.
+- New: Copy notes, beside Your notes. It copies them as a simple list with times, to send to a client or an editor.
 - The check no longer says "no change found" for a change inside a part that was just added, such as a caption on a sentence that came back. It says that this wasn't checked. Earlier results are checked again.
 - Undo now also works on changes from earlier versions: open your newest version and look under Changes from earlier versions. What you did after that change, such as adding captions, stays.
 - A request to undo something now tells your assistant to keep captions on their words, also when a trimmed part comes back.

@@ -95,18 +95,22 @@ def describe(path):
         try:
             mine_history.update(rules.shown(folder, mine_history["key"], paused=True), rulesDamaged=None)
         except AppError as e:
-            mine_history.update(rules=[], fine={}, paused=False, rulesDamaged=str(e))
+            mine_history.update(rules=[], fine={}, paused=False, set=None, rulesDamaged=str(e))
         mine_history["notes"] = history.placed_notes(folder, past)
         mine_history["origin"] = history.origin(past)
         mine_history["takenOut"] = [{"number": n, "from": older, "cuts": v.get("cuts")} for n, older, v in history.taken_out(path)]      # no cuts: it was captions
         mine_history["captioned"] = history.captioned(path)
+    try:
+        sets = rules.sets()
+    except AppError:      # said when the person makes or chooses one
+        sets = []
     all_videos = history.videos(folder)
     st = os.stat(path)
     return {"path": path, "sample": sample.inside(path), "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
             "notes": mine, "notesDamaged": damaged, "history": mine_history, "sameAs": None if mine_history else history.same_as(path, all_videos), "stamp": f"{st.st_size}-{st.st_mtime_ns}",
             "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"]),
                            "open": history.open_notes(folder, h["versions"], len(h["versions"]))} for h in all_videos],
-            "stored": history.stored_bytes(folder), "tools": silence.ready(), "captions": captions.ready(), "command": command()}
+            "stored": history.stored_bytes(folder), "tools": silence.ready(), "captions": captions.ready(), "ruleSets": sets, "command": command()}
 
 
 class App(ThreadingHTTPServer):
@@ -398,7 +402,7 @@ class Handler(BaseHTTPRequestHandler):
             self.server.captions.quit(p, b.get("language") or "auto")
             return self.reply(200, {"ok": True})
         if path == "/api/captions/add":
-            return self.reply(200, self.server.captions.start(p, b["lines"], b.get("size") or "medium", b.get("language"), b.get("into")))
+            return self.reply(200, self.server.captions.start(p, b["lines"], b.get("size") or "medium", b.get("language"), b.get("into"), b.get("place") or "bottom"))
         if path == "/api/captions/stop":
             return self.reply(200, self.server.captions.stop(p))
         if path == "/api/captions/file":
@@ -419,6 +423,14 @@ class Handler(BaseHTTPRequestHandler):
             rules.remove(os.path.dirname(p), b["key"], b["id"])
         elif path == "/api/rule/pause":
             rules.pause(os.path.dirname(p), b["key"], b["paused"])
+        elif path == "/api/rule/set/new":
+            rules.new_set(os.path.dirname(p), b["key"], b.get("name"), bool(b.get("copy", True)))
+        elif path == "/api/rule/set/use":
+            rules.use_set(os.path.dirname(p), b["key"], b.get("id"), b.get("number"))
+        elif path == "/api/rule/set/rename":
+            rules.rename_set(b["id"], b.get("name"))
+        elif path == "/api/rule/set/remove":
+            rules.remove_set(b["id"])
         elif path == "/api/rule/fine":
             rules.fine(os.path.dirname(p), b["key"], b["id"], b["number"], bool(b.get("on", True)))
         elif path == "/api/rule/ending":

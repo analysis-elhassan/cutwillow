@@ -347,16 +347,16 @@ def check_lines(lines, length):
     return out
 
 
-def _ass(lines, width, height, size):
+def _ass(lines, width, height, size, place="bottom"):
     def t(s):
         c = round(s * 100)
         return f"{c // 360000}:{c // 6000 % 60:02d}:{c // 100 % 60:02d}.{c % 100:02d}"
     short = min(width, height)
-    big, low = round(short * SIZES[size]), round(height * (0.07 if width > height else 0.16))      # lower on a tall video, the buttons of phone apps cover it
+    big, low = round(short * SIZES[size]), round(height * (0.07 if width > height else 0.16))      # nearer to the edge of a tall video, the buttons of phone apps cover it
     say = lambda s: s.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")      # a mark that isn't seen, so that \\N in someone's words stays as it is
     return ("[Script Info]\nScriptType: v4.00+\n" f"PlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: C,Segoe UI,{big},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{big * 0.07:.1f},{big * 0.03:.1f},2,{width // 16},{width // 16},{low},-1\n\n"      # the last -1: Arabic starts on the right by itself
+            f"Style: C,Segoe UI,{big},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{big * 0.07:.1f},{big * 0.03:.1f},{8 if place == "top" else 2},{width // 16},{width // 16},{low},-1\n\n"      # the last -1: Arabic starts on the right by itself
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
             + "".join(f"Dialogue: 0,{t(x['start'])},{t(x['end'])},C,,0,0,0,,{say(x['text'])}\n" for x in lines))
 
@@ -383,7 +383,7 @@ def save_file(path, lines):
             n += 1
 
 
-def add(path, lines, size="medium", language=None, job=None, into=None):
+def add(path, lines, size="medium", language=None, job=None, into=None, place="bottom"):
     """Put the captions on the newest version and keep the result as the next one. A video that isn't a version yet is kept
     as one first. -> path of the new video"""
     job, path = job or Job(), os.path.abspath(path)
@@ -408,7 +408,7 @@ def add(path, lines, size="medium", language=None, job=None, into=None):
         with tempfile.TemporaryDirectory() as box:
             width, height = (n // 2 * 2 for n in _size(source))
             with open(os.path.join(box, "c.ass"), "w", encoding="utf-8") as f:
-                f.write(_ass(lines, width, height, size))
+                f.write(_ass(lines, width, height, size, place))
             sound = ["-map", "0:a:0", "-c:a", *(["copy"] if silence.has_sound(source, "codec_name") == b"aac" else ["aac", "-b:a", "192k"])] if silence.has_sound(source) else []
             silence.write(source, "[0:V:0]scale='trunc(iw/2)*2:trunc(ih/2)*2',format=yuv420p,ass=c.ass[v]", sound, info["duration"], tmp, job, "The video with captions", cwd=box)
         if job.stop:
@@ -423,7 +423,7 @@ def add(path, lines, size="medium", language=None, job=None, into=None):
         done = "Captions corrected" if on else "Captions added"
         edits = [{"text": done, "label": done, "start": lines[0]["start"], "end": lines[-1]["end"]}]
         history.save(made, video=h["key"], prompts=["Correct the captions" if on else "Add captions"], summary=done, made_by="Cutwillow, on this computer", changes=[done], project=None if home and os.path.isdir(home) else False,
-                     extra={"tool": "captions", "captions": {"under": on["under"] if on else h["current"], "language": language if language in LANGUAGES else None, "size": size, "lines": lines}, "edits": edits})
+                     extra={"tool": "captions", "captions": {"under": on["under"] if on else h["current"], "language": language if language in LANGUAGES else None, "size": size, "place": "top" if place == "top" else "bottom", "lines": lines}, "edits": edits})
         return made
     except BaseException:
         if made:      # written by us a moment ago, and not kept as a version
@@ -484,7 +484,7 @@ class Desk:
             if job and job.state == "working":
                 job.stop = True
 
-    def start(self, path, lines, size, language, into=None):
+    def start(self, path, lines, size, language, into=None, place="bottom"):
         if not is_video(path):
             raise AppError("That video can't be found.")
         me = os.path.normcase(path)
@@ -492,12 +492,12 @@ class Desk:
             if me in self.jobs and self.jobs[me].state == "working":
                 raise AppError("Captions are already being added to this video.")
             job = self.jobs[me] = Job()
-        threading.Thread(target=self._add, args=(job, path, lines, size, language, into), daemon=True).start()
+        threading.Thread(target=self._add, args=(job, path, lines, size, language, into, place), daemon=True).start()
         return self.progress(path)
 
-    def _add(self, job, path, lines, size, language, into):
+    def _add(self, job, path, lines, size, language, into, place):
         try:
-            job.video = add(path, lines, size, language, job, into)
+            job.video = add(path, lines, size, language, job, into, place)
             job.state = "done"
         except Stopped:
             job.state = "stopped"

@@ -469,6 +469,11 @@ function noteRow(n) {
     line("Edit", () => { const t = prompt(`Edit the note at ${fmt(n.seconds)}`, n.text); if (t?.trim()) noteAct2(n, "update", { text: t }); }),
     line("Delete", () => { if (confirm(`Delete the note at ${fmt(n.seconds)}?`)) noteAct2(n, "delete"); })))];
 }
+/* For a person, such as a client or an editor: no folders, ids or commands. */
+function noteList(notes) {
+  const x = me(), one = n => `${fmt(n.at)}  ${n.text.replace(/\s*\n+\s*/g, " ")}${n.drawing ? " (I also drew on the picture here)" : ""}`, open = notes.filter(n => !n.done), done = notes.filter(n => n.done);
+  return [`Notes on ${info.name}${x ? ` (V${x.number})` : ""}`, ...(open.length ? ["", ...open.map(one)] : []), ...(done.length ? ["", "Already done:", ...done.map(one)] : [])].join("\n");
+}
 function renderStory() {
   const x = me(), h = info.history, list = changes(), notes = myNotes(), out = [];
   const head = t => out.push(el("h3", { textContent: t }));
@@ -503,7 +508,7 @@ function renderStory() {
     const rest = x.resolved.filter(n => !x.edits.some(e => e.note === n.id));
     if (rest.length) { head("Notes this version fixed"); out.push(...rest.map(n => el("div", { className: "row still n" }, el("time", { textContent: short(n.seconds || 0), title: "The time in the earlier version" }), el("span", { textContent: n.text })))); }
   }
-  head("Your notes");
+  out.push(el("div", { className: "headed" }, el("h3", { textContent: "Your notes" }), notes.length && !info.notesDamaged ? line("Copy notes", () => copy(noteList(notes), "Your notes are copied. Paste them into a message."), { title: "A simple list to send to someone else" }) : ""));
   if (info.notesDamaged) out.push(el("p", { className: "error", textContent: `The notes file for this video can't be read. It is still in ${info.notesFolder}. If you add a note, Cutwillow keeps the unreadable file under a new name.` }));
   else if (!notes.length) out.push(el("p", { className: "meta", textContent: canWrite() ? "None yet. Pause where something looks wrong and press N." : "None." }));
   out.push(...notes.flatMap(noteRow));
@@ -530,7 +535,7 @@ function message() {
   const open = openNotes(), h = info.history, x = me(), failed = all().filter(y => y.mark === "bad" && y.why && y !== x);
   return `Please make a new version of "${info.name}" in "${info.folder}"${x ? ` (V${x.number} of ${h.title})` : ""}.
 ${open.length ? `Apply ${open.length === 1 ? "this open note" : `these ${open.length} open notes`}. Stills are in "${info.notesFolder}".\n` : ""}${open.map(n => `- ${fmt(n.at)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}${n.own ? "" : ` (written on V${n.version} at ${fmt(n.seconds)})`}${n.drawing ? " (I drew on the still to show where)" : ""}\n`).join("")}${undone().map(e => `- Undo only this change: ${e.text}${e.by === x ? "" : ` (from V${e.by.number}, with the time it had there)`}\n`).join("")}${brokenRules().map(r => `- Put this right, V${x.number} broke my rule: ${r.title}${r.small ? ` (${r.small.charAt(0).toLowerCase() + r.small.slice(1)})` : ""}\n`).join("")}${undone().length ? "Keep every other edit, also later ones, and move them with the video. Captions must stay on their words, and a part that comes back needs captions too if the rest has them.\n" : ""}Keep everything else exactly as it is.
-${(h?.takenOut || []).map(t => `V${t.number} is V${t.from} ${!t.cuts ? "with captions put on by Cutwillow, and they must stay. Work from this file, or put the same words on again after rendering; the guide below says how to read them" : `with silences cut by Cutwillow, and they must stay out. Work from this file, or cut these parts of V${t.from} again after rendering: ${t.cuts.map(([p, q]) => `${fmt(p)}-${fmt(q)}`).join(", ")}`}\n`).join("")}${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}${holding().length ? `\nMy rules, for every version:\n${holding().map(r => `- ${r.ask}\n`).join("")}` : ""}
+${(h?.takenOut || []).map(t => `V${t.number} is V${t.from} ${!t.cuts ? "with captions put on by Cutwillow, and they must stay. Work from this file, or put the same words on again after rendering; the guide below says how to print them" : `with silences cut by Cutwillow, and they must stay out. Work from this file, or cut these parts of V${t.from} again after rendering: ${t.cuts.map(([p, q]) => `${fmt(p)}-${fmt(q)}`).join(", ")}`}\n`).join("")}${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}${holding().length ? `\nMy rules, for every version:\n${holding().map(r => `- ${r.ask}\n`).join("")}` : ""}
 Render to a new file in the same folder and don't overwrite the original. Then keep it as a version with Cutwillow.
 Run this first for the exact commands (in PowerShell, put & in front): ${info.command} guide
 ${h ? `This video's history key is "${h.key}".` : "This video has no history yet, so save the original first with --new."}`;
@@ -1061,12 +1066,12 @@ function closeWords() {
 async function openWords() {
   if (pendingAt !== null && ($("noteText").value.trim() || shapes.length)) return status("Save or cancel your note first.");
   cancelNote(); v.pause(); sel = null;
-  const on = info.history?.captioned, id = draftId(), mine = words = drafts.get(id) || { path: info.path, id, language: "auto", said: null, lines: [], part: 0, size: "medium", adding: false, until: 0, into: "", touched: false, better: null };
+  const on = info.history?.captioned, id = draftId(), mine = words = drafts.get(id) || { path: info.path, id, language: "auto", said: null, lines: [], part: 0, size: "medium", place: "bottom", adding: false, until: 0, into: "", touched: false, better: null };
   drafts.set(id, mine);
   mine.until = 0;
   if (on?.exact && !mine.under) {      // its own captions: correct them, on the picture without them
     const c = ver(on.number).captions;
-    Object.assign(mine, { under: on.under, said: {}, language: c.language || "auto", size: c.size, lines: c.lines.map(x => ({ ...x, unsure: [] })) });
+    Object.assign(mine, { under: on.under, said: {}, language: c.language || "auto", size: c.size, place: c.place || "bottom", lines: c.lines.map(x => ({ ...x, unsure: [] })) });
   }
   render();
   if (mine.under) load();
@@ -1104,7 +1109,7 @@ function showCaption() {
   if (!x) return;
   const w = $("picB").clientWidth, h = $("picB").clientHeight, big = Math.min(w, h) * SIZES[words.size];
   if (box.firstChild.textContent !== x.text) box.firstChild.textContent = x.text;
-  Object.assign(box.style, { fontSize: big / LETTERS + "px", lineHeight: big + "px", left: w / 16 + "px", right: w / 16 + "px", bottom: h * (w > h ? 0.07 : 0.16) + "px" });
+  Object.assign(box.style, { fontSize: big / LETTERS + "px", lineHeight: big + "px", left: w / 16 + "px", right: w / 16 + "px", top: "auto", bottom: "auto", [words.place]: h * (w > h ? 0.07 : 0.16) + "px" });
 }
 new ResizeObserver(showCaption).observe($("picB"));
 function hear(x) { words.until = x.end; seek(x.start + 0.01); v.play().catch(() => {}); }
@@ -1124,15 +1129,30 @@ function wordLine(x, i) {
   const parts = x.text.split(/(\s+)/), box = el("div", { className: "say", contentEditable: "plaintext-only", dir: "auto", role: "textbox", ariaLabel: `Words at ${short(x.start)}`, spellcheck: true },
     ...parts.map((t, k) => k % 2 === 0 && x.unsure.includes(k / 2) ? el("mark", { textContent: t }) : t));
   const row = el("div", { className: "said" }, el("time", { textContent: short(x.start) }), box);
+  if (x.mine) box.dataset.empty = "Type the missing words";
   row.dataset.line = i; row.dataset.a = x.start; row.dataset.b = x.end;
   box.onfocus = () => hear(x);
-  box.oninput = () => { x.text = box.textContent.replace(/\s+/g, " ").trim(); x.unsure = []; x.fixed = words.touched = true; showCaption(); };
-  box.onblur = () => { if (!x.fixed) return; x.fixed = false; box.replaceChildren(x.text); if (words) { renderStrip(); renderTray(); } };
+  box.oninput = () => { x.text = box.textContent.replace(/\s+/g, " ").trim(); x.unsure = []; x.fixed = words.touched = true; if (x.mine) { x.end = lasts(x); row.dataset.b = x.end; } showCaption(); };
+  box.onblur = () => { if (x.mine && !x.text && words) { words.lines = words.lines.filter(y => y !== x); setTimeout(() => words && drawWords()); return; } if (!x.fixed) return; x.fixed = false; box.replaceChildren(x.text); if (words) { renderStrip(); renderTray(); } };
   box.onkeydown = e => {
     if (e.key === "Enter") { e.preventDefault(); const next = $("story").querySelector(`[data-line="${i + 1}"] .say`); if (next) next.focus(); else box.blur(); }
     if (e.key === "Escape") { e.stopPropagation(); box.blur(); v.pause(); }
   };
   return row;
+}
+/* A line that the speech tool missed stays as long as it takes to read, and not into the next one. */
+const lasts = x => Math.min(x.start + Math.max(1.5, Math.min(7, x.text.length / 14)), length(), ...words.lines.filter(y => y.start > x.start).map(y => y.start));
+function addLine() {
+  v.pause();
+  const t = Math.round(v.currentTime * 100) / 100, in_ = words.lines.find(y => y.text.trim() && t >= y.start && t < y.end - 0.1);
+  if (in_) return status(`There are words at ${short(t)} already. Stop the video where the missing words begin.`);
+  const x = { start: Math.max(t, ...words.lines.filter(y => y.start < t && y.text.trim()).map(y => y.end)), end: 0, text: "", unsure: [], mine: true };
+  x.end = lasts(x);
+  if (x.end - x.start < 0.3) return status("There is no room for a line here. Type the words into the next line.");
+  words.lines = [...words.lines, x].sort((p, q) => p.start - q.start);
+  drawWords();
+  const box = $("story").querySelector(`[data-line="${words.lines.indexOf(x)}"] .say`);
+  box.scrollIntoView({ block: "center" }); box.focus();
 }
 function wordsStory() {
   const on = info.history?.captioned, title = t => el("h2", { textContent: t }), text = t => el("p", { className: "meta", role: "status", textContent: t }), free = el("span", { className: "free", textContent: "Free, on this computer" }), s = words.said;
@@ -1147,16 +1167,19 @@ function wordsStory() {
   const spoken = el("label", { className: "spoken" }, "Spoken language", pick), slow = words.better?.have && words.language !== "en" && words.language !== "es";
   if (!s) return [title("Writing down the words"), text(slow ? "With the better words, 10 minutes of video can take 5 to 7 minutes or more. You can keep working." : "10 minutes of video takes about 1 to 2 minutes, or longer on an older computer. You can keep working."), free, spoken];
   if (s.why) return [title("Add captions"), text(s.why), spoken, betterCard()].filter(Boolean);
-  const sizes = el("div", { className: "seg", role: "group", ariaLabel: "Size of the captions" }, ...Object.keys(SIZES).map(n => {
-    const b = el("button", { textContent: capital(n), onclick: () => { words.size = n; for (const x of sizes.children) x.setAttribute("aria-pressed", x === b); showCaption(); } });
-    b.setAttribute("aria-pressed", words.size === n);
-    return b;
-  }));
+  const choose = (what, label, names) => {
+    const all = el("div", { className: "seg", role: "group", ariaLabel: label }, ...names.map(n => {
+      const b = el("button", { textContent: capital(n), onclick: () => { words[what] = n; for (const x of all.children) x.setAttribute("aria-pressed", x === b); showCaption(); } });
+      b.setAttribute("aria-pressed", words[what] === n);
+      return b;
+    }));
+    return all;
+  };
   const hint = el("p", { className: "meta" }, "Click a line to hear it and fix it. ");
   if (words.lines.some(x => x.unsure.length)) hint.append("Cutwillow isn't sure about the ", el("mark", { textContent: "yellow words" }), ", but others can be wrong too, so read every line. ");
   else hint.append("Read every line before you save. ");
-  hint.append("Empty a line to leave it out.");
-  return [title(words.under ? "Correct the captions" : "Check the words"), hint, words.under ? null : spoken, words.under ? null : betterCard(), el("div", { className: "spoken" }, "Size", sizes), ...words.lines.map(wordLine)].filter(Boolean);
+  hint.append("Empty a line to leave it out. Is something missing? Stop the video where it begins and press Add a missing line.");
+  return [title(words.under ? "Correct the captions" : "Check the words"), hint, words.under ? null : spoken, words.under ? null : betterCard(), el("div", { className: "spoken" }, "Size", choose("size", "Size of the captions", Object.keys(SIZES))), el("div", { className: "spoken" }, "Place", choose("place", "Place of the captions", ["bottom", "top"])), ...words.lines.map(wordLine)].filter(Boolean);
 }
 /* The download for better words. Nothing is fetched before the button is pressed. */
 function betterCard() {
@@ -1196,7 +1219,7 @@ function wordsTray() {
   if (on && !on.exact) { close.textContent = "Close"; return [gold(`Bring back V${on.number}`, () => bringBack(ver(on.number))), el("div", { className: "acts" }, close)]; }
   if (!words.said) return [bar(), el("div", { className: "acts" }, close)];
   if (words.said.why) { close.textContent = "Close"; return [el("div", { className: "acts" }, close)]; }
-  const acts = el("div", { className: "acts" }, line("Save as a subtitle file", saveSubtitles, { disabled: !some, title: "For YouTube and other programs. It goes next to your video." }), close);
+  const acts = el("div", { className: "acts" }, line("Add a missing line", addLine), line("Save as a subtitle file", saveSubtitles, { disabled: !some, title: "For YouTube and other programs. It goes next to your video." }), close);
   const add = number => gold(`${words.under ? "Save the corrections" : "Add captions and save"} as V${number}`, addCaptions, !some);
   if (!x) {      // the video as it is now is kept first, by itself
     const into = follows(words.into, key => { words.into = key; renderTray(); });
@@ -1213,7 +1236,7 @@ async function saveSubtitles() {
 async function addCaptions() {
   const mine = words;
   v.pause(); mine.adding = true; mine.part = 0; drawWords();
-  try { await call("api/captions/add", { path: mine.path }, { lines: plain(), size: mine.size, language: mine.language, into: mine.into || null }); }
+  try { await call("api/captions/add", { path: mine.path }, { lines: plain(), size: mine.size, place: mine.place, language: mine.language, into: mine.into || null }); }
   catch (e) { mine.adding = false; status(e.message); return words === mine && drawWords(); }
   followWords(mine);
 }
@@ -1348,11 +1371,12 @@ function rulesStory() {
   const paused = !!info.history?.paused, main = list.length ? el("button", { className: "switch", role: "switch", ariaLabel: "My rules", onclick: async () => { if (await ruleAct("pause", { paused: !paused })) { render(); $("story").querySelector(".all .switch")?.focus(); } } }) : null;
   main?.setAttribute("aria-checked", !paused);
   const top = el("div", { className: "all" }, title("My rules"), main ? el("span", { textContent: paused ? "Off" : "On" }) : null, main);
-  if (paused) return [top, el("p", { className: "lead", textContent: "Your rules are off for this video. Nothing is checked, and your assistant doesn't get them. They are all kept for when you switch them on again." }), ...list.map(r => el("div", { className: "rule" }, el("div", {}, el("b", { textContent: r.title }))))];
-  return [top, el("p", { className: "lead", textContent: "An edit can break something you care about. Switch on what must stay, and Cutwillow checks it in every new version." }),
+  const sets = info.ruleSets || [], mine = sets.find(s => s.id === info.history?.set), pick = !list.length && !sets.length ? null : ruleSets(sets, mine, list);
+  if (paused) return [top, pick, el("p", { className: "lead", textContent: "Your rules are off for this video. Nothing is checked, and your assistant doesn't get them. They are all kept for when you switch them on again." }), ...list.map(r => el("div", { className: "rule" }, el("div", {}, el("b", { textContent: r.title }))))].filter(Boolean);
+  return [top, pick, mine ? null : el("p", { className: "lead", textContent: "An edit can break something you care about. Switch on what must stay, and Cutwillow checks it in every new version." }),
     info.history?.rulesDamaged ? el("p", { className: "error", textContent: info.history.rulesDamaged }) : null,
     head("What must stay?"),
-    ...(logos.length ? logos : [null]).map(r => ruleSwitch("logo", "My logo is always there", r ? ["In the place it has in V" + r.version] : ["Draw a box around it, once"], r, on => on ? logo() : confirm("Switch this off? To switch it on again, you draw the box again.") && off(r))),
+    ...(logos.length ? logos : [null]).map(r => ruleSwitch("logo", "My logo is always there", r ? ["In the place it has in V" + r.version] : [mine?.logos ? "The one in this set is for videos of another shape. Draw a box around it here, once" : "Draw a box around it, once"], r, on => on ? logo() : confirm("Switch this off? To switch it on again, you draw the box again.") && off(r))),
     logos.length ? el("button", { className: "again", textContent: "Watch another logo too", onclick: logo }) : null,
     ruleSwitch("ending", "My ending stays the same", ending ? [`The last ${count(ending.seconds, "second")}, as in V${ending.version}`] : ["The last ", number("ending", 30, "Seconds at the end"), " seconds"], ending, on => on ? ruleAdd("ending", { seconds: ruling.ending }) : off(ending)),
     ruleSwitch("length", "Never longer than", [number("length", 86400, "The most seconds", async () => { if (longest) await ruleAdd("length", { seconds: ruling.length }); }), " seconds"], longest, on => on ? ruleAdd("length", { seconds: ruling.length }) : off(longest)),
@@ -1361,15 +1385,47 @@ function rulesStory() {
     ...list.filter(r => !checkable(r)).map(r => el("div", { className: "rule" }, el("div", {}, el("b", { textContent: r.title })), el("button", { className: "x", textContent: "Remove", ariaLabel: `Remove the rule: ${r.title}`, onclick: () => confirm(`Remove the rule “${r.title}”?`) && off(r) }))),
     el("div", { className: "own" }, own, line("Add", add))].filter(Boolean);
 }
-async function ruleRemove(r) { if (await ruleAct("remove", { id: r.id })) render(); }
+/* Which set of rules this video uses, and the others to choose from. */
+function ruleSets(sets, mine, list) {
+  const open = ruling.sets, naming = ruling.naming, shut = () => { ruling.sets = false; ruling.naming = null; renderStory(); $("setBtn")?.focus(); };
+  const btn = el("button", { id: "setBtn", disabled: !!ruling.busy, onclick: () => { if (open) return shut(); ruling.sets = true; ruling.naming = null; renderStory(); $("story").querySelector(".sets button")?.focus(); } }, el("span", { textContent: mine ? mine.name : list.length ? "This video only" : "Choose a set" }), el("span", { textContent: "▾", ariaHidden: "true" }));
+  btn.setAttribute("aria-expanded", !!open);
+  const go = async run => { if (ruling.busy) return; ruling.busy = true; let ok = false; try { ok = await run(); } catch (e) { status(e.message); } if (!ruling) return; ruling.busy = false; if (ok) { ruling.sets = false; ruling.naming = null; ruling.length = info.history.rules.find(r => r.kind === "length")?.seconds || 30; } render(); if (ok) $("setBtn")?.focus(); };
+  const replaces = !mine && list.length > 0;
+  const item = (name, small, on, run) => { const b = el("button", { onclick: run }, el("b", { textContent: (on ? "✓ " : "") + name }), small ? el("small", { textContent: small }) : ""); if (on) b.setAttribute("aria-current", "true"); return b; };
+  let more = null;
+  if (naming) {
+    const name = el("input", { id: "setName", type: "text", maxLength: 40, value: naming.name, placeholder: "Short videos", ariaLabel: "Name of the set", oninput: () => { naming.name = name.value; } });
+    const copy = el("input", { type: "checkbox", checked: naming.copy, onchange: () => { naming.copy = copy.checked; } });
+    const save = () => {
+      if (!name.value.trim()) return name.focus();
+      if (naming.id) return go(() => ruleAct("set/rename", { id: naming.id, name: name.value }));
+      if (replaces && !naming.copy && !confirm("The rules on this video aren't in a set. Start without them?")) return;
+      go(async () => { await keptFirst(); return ruleAct("set/new", { name: name.value, copy: naming.copy }); });
+    };
+    name.onkeydown = e => { if (e.key === "Enter") save(); };
+    more = el("div", { className: "sets naming" }, el("b", { textContent: naming.id ? "Rename this set" : "New set of rules" }), name, naming.id || !list.length ? "" : el("label", {}, copy, "Start with the rules I have now"), el("div", { className: "acts" }, line(naming.id ? "Rename" : "Make the set", save), line("Cancel", shut)));
+  } else if (open) more = el("div", { className: "sets" },
+    ...sets.map(s => item(s.name, s.small, s === mine, () => s === mine && !confirm(`Use “${s.name}” as it is now? It takes the place of the rules on this video.`) || replaces && !confirm(`The rules on this video aren't in a set. Replace them with “${s.name}”?`) ? 0 : go(async () => { await keptFirst(); return ruleAct("set/use", { id: s.id, number: me().number }); }))),
+    mine && list.length ? item("This video only", "Keep these rules, but leave the set alone", false, () => go(() => ruleAct("set/use", { id: null }))) : "",
+    item("+ New set of rules", "", false, () => { ruling.naming = { name: "", copy: !mine }; renderStory(); $("setName").focus(); }),
+    mine ? el("div", { className: "acts" }, line("Rename", () => { ruling.naming = { id: mine.id, name: mine.name }; renderStory(); $("setName").select(); }), line("Delete this set", () => confirm(`Delete the set “${mine.name}”? Videos that use it keep their rules.`) && go(() => ruleAct("set/remove", { id: mine.id })))) : "");
+  if (more) more.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); shut(); } };
+  return el("div", { className: "pick" }, el("span", { textContent: "Rules for" }), btn, more || "", mine && !more ? el("small", { textContent: "You can use this set on any video. What you change here is changed in the set too. Other videos keep the rules they have." }) : "");
+}
 /* A rule holds from a version on. A video that isn't one yet is kept first, by itself. */
+async function keptFirst() {
+  if (me()) return;
+  status("Keeping a copy of your video first…"); info = await act("api/version/keep", { into: ruling?.into || null }); status("");
+}
+async function ruleRemove(r) { if (await ruleAct("remove", { id: r.id })) render(); }
 async function ruleAdd(kind, body) {
   const mine = ruling;
   if (mine.busy) return false;
   mine.busy = true; renderTray();
   let ok = false;
   try {
-    if (!me()) { status("Keeping a copy of your video first…"); info = await act("api/version/keep", { into: mine.into || null }); status(""); }
+    await keptFirst();
     ok = await ruleAct("add", { kind, number: me().number, ...body });
   } catch (e) { status(e.message); }
   mine.busy = false;
@@ -1535,7 +1591,7 @@ const para = text => el("p", { textContent: text });
 /* Six steps, one idea each. at: what the arrow points at, then what else stays bright. before: does the step for you, so you see it happen. */
 const STEPS = [
   { title: "Welcome to Cutwillow", next: "Show me how", stay: "Not now",
-    text: () => [para("Your AI assistant edits the video. Cutwillow helps you tell it what to fix, and keeps every version safe."), para("Let's try it once on a sample film. It takes a minute, and you can't break anything.")] },
+    text: () => [para("Your AI assistant edits the video. Cutwillow helps you tell it what to fix, and keeps every version safe."), para("Let's try it once on a sample film. It takes a minute, and you can't break anything."), para("No account needed. Your videos stay on this computer.")] },
   { at: ["#playBtn", "#screen"], title: "Watch your video", text: () => [para("Press Play and look for anything you want changed. Here, the caption is too low.")],
     before: () => go(4.4) },
   { at: ["#noteBtn"], title: "Something wrong? Press here", text: () => [para("The video stops, so your assistant knows the exact moment you mean.")] },
