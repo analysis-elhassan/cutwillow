@@ -153,6 +153,19 @@ select { background:var(--panel); border:1px solid var(--line); border-radius:8p
 #tray progress { width:100%; height:10px; accent-color:var(--leaf); margin-bottom:10px; }
 #tray .gold + .acts { margin-top:8px; }
 
+/* captions */
+#caption { position:absolute; display:flex; justify-content:center; text-align:center; font-family:"Segoe UI",system-ui,sans-serif; font-weight:700; color:#fff; paint-order:stroke fill; -webkit-text-stroke:.19em #000; text-wrap:balance; pointer-events:none; }
+.said { display:flex; gap:8px; align-items:flex-start; padding:5px 6px; margin:0 -6px; border-radius:10px; }
+.said.on { background:var(--panel); }
+.said time { flex:0 0 40px; padding-top:7px; color:var(--leaf); font-variant-numeric:tabular-nums; }
+.say { flex:1; background:var(--deep); border:1px solid var(--line); border-radius:8px; padding:6px 10px; cursor:text; white-space:pre-wrap; }
+.say:empty::before { content:"Left out"; color:var(--soft); }
+.said.on .say, .say:focus { border-color:var(--leaf); outline:none; }
+#story mark { background:rgba(240,195,90,.22); color:var(--mark); border-bottom:2px solid var(--mark); }
+.spoken { display:flex; align-items:center; gap:12px; margin:12px 0; font-size:14px; color:var(--soft); }
+.spoken select { color:var(--text); }
+#better { margin-bottom:12px; }
+
 /* rules */
 #rulesBtn[aria-pressed=true] { background:var(--lift); }
 #labR { display:flex; align-items:center; height:32px; margin-top:4px; }
@@ -169,11 +182,29 @@ select { background:var(--panel); border:1px solid var(--line); border-radius:8p
 .rule.broken { box-shadow:0 0 0 1.5px var(--cut); }
 .rule.broken .sign { background:var(--cut); color:#3b0f05; }
 .rule .acts { margin-top:8px; }
-.kind { display:block; width:100%; text-align:left; white-space:normal; line-height:1.4; padding:10px 12px; margin-top:8px; background:var(--panel); }
-.kind b { display:block; font-weight:600; font-size:15px; }
-.kind small { display:block; color:var(--soft); font-size:13.5px; }
-.ruleForm { display:block; margin-top:14px; }
-.ruleForm :is(input,textarea) { display:block; width:100%; margin-top:6px; background:var(--deep); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:15px; }
+.lead { margin:4px 0 0; }
+.must { display:flex; gap:12px; align-items:center; background:var(--panel); border-radius:12px; padding:12px; margin-top:8px; }
+.must > svg { flex:none; width:34px; height:34px; padding:7px; border-radius:9px; background:var(--deep); fill:none; stroke:var(--leaf); stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.must > div { flex:1; }
+.must b { display:block; font-weight:600; line-height:1.35; }
+.must small { display:block; color:var(--soft); font-size:13.5px; line-height:1.5; }
+.must small.good { color:var(--leaf); }
+.must small.bad { color:var(--cut); font-weight:600; }
+.must input { width:62px; padding:1px 6px; text-align:center; background:var(--deep); border:1px solid var(--line); border-radius:6px; font-size:14px; }
+.switch { flex:none; position:relative; width:44px; height:26px; min-height:0; padding:0; border-radius:13px; background:var(--deep); border:1.5px solid var(--soft); }
+.switch::after { content:""; position:absolute; top:3px; left:3px; width:17px; height:17px; border-radius:50%; background:var(--soft); transition:left .15s; }
+.switch[aria-checked=true] { background:var(--leaf); border-color:var(--leaf); }
+.switch[aria-checked=true]::after { left:21px; background:#0c2420; }
+.all { display:flex; align-items:center; gap:8px; }
+.all h2 { flex:1; }
+.all span { font-size:14px; color:var(--soft); }
+.again { color:var(--soft); margin-top:2px; }
+.rule.example { background:none; border:1.5px dashed var(--cut); }
+.rule.example .sign { background:var(--cut); color:#3b0f05; }
+.own { display:flex; gap:8px; margin-top:8px; }
+.own input { flex:1; background:var(--deep); border:1px solid var(--line); border-radius:8px; padding:7px 10px; }
+#rulesBtn .bad { margin-left:7px; padding:1px 8px; border-radius:9px; background:var(--cut); color:#3b0f05; font-size:13px; font-weight:700; }
+.badge.broke { background:var(--cut); color:#3b0f05; font-weight:600; }
 .place { position:absolute; border:2.5px solid var(--mark); border-radius:6px; pointer-events:none; }
 .place span { position:absolute; bottom:calc(100% + 6px); left:-2px; white-space:nowrap; font-size:13px; font-weight:600; padding:1px 9px; border-radius:6px; background:var(--mark); color:#2a1f00; }
 .place.low span { bottom:auto; top:calc(100% + 6px); }

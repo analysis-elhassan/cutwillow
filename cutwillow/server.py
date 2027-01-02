@@ -1,7 +1,7 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, check, history, library, notes, project, rules, sample, setup, silence, talk, update
+from . import APP_NAME, VERSION, captions, check, history, library, notes, project, rules, sample, setup, silence, talk, update
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -93,19 +93,20 @@ def describe(path):
             f = os.path.join(folder, v["file"])      # is that file still this version?
             v["live"] = last[v["file"].lower()] == v["number"] and os.path.isfile(f) and history._unchanged(v, f, sure=False)
         try:
-            mine_history.update(rules.shown(folder, mine_history["key"]), rulesDamaged=None)
+            mine_history.update(rules.shown(folder, mine_history["key"], paused=True), rulesDamaged=None)
         except AppError as e:
-            mine_history.update(rules=[], fine={}, rulesDamaged=str(e))
+            mine_history.update(rules=[], fine={}, paused=False, rulesDamaged=str(e))
         mine_history["notes"] = history.placed_notes(folder, past)
         mine_history["origin"] = history.origin(past)
-        mine_history["takenOut"] = [{"number": n, "from": older, "cuts": cuts} for n, older, cuts in history.taken_out(path)]
+        mine_history["takenOut"] = [{"number": n, "from": older, "cuts": v.get("cuts")} for n, older, v in history.taken_out(path)]      # no cuts: it was captions
+        mine_history["captioned"] = history.captioned(path)
     all_videos = history.videos(folder)
     st = os.stat(path)
     return {"path": path, "sample": sample.inside(path), "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
             "notes": mine, "notesDamaged": damaged, "history": mine_history, "sameAs": None if mine_history else history.same_as(path, all_videos), "stamp": f"{st.st_size}-{st.st_mtime_ns}",
             "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"]),
                            "open": history.open_notes(folder, h["versions"], len(h["versions"]))} for h in all_videos],
-            "stored": history.stored_bytes(folder), "tools": silence.ready(), "command": command()}
+            "stored": history.stored_bytes(folder), "tools": silence.ready(), "captions": captions.ready(), "command": command()}
 
 
 class App(ThreadingHTTPServer):
@@ -128,7 +129,7 @@ class App(ThreadingHTTPServer):
         self.updated = None      # after an update: {"to": version, "done": whether it is this one}. The window is told once
         self.closing = threading.Event()      # the installer is taking over
         self.stop = threading.Event()
-        self.silences = silence.Desk()
+        self.silences, self.captions, self.better = silence.Desk(), captions.Desk(), captions.Better()
 
     @property
     def port(self):
@@ -147,8 +148,8 @@ class App(ThreadingHTTPServer):
         with self.busy_lock:
             if self.closing.is_set():
                 raise AppError("The update has already started.")
-            silences = getattr(self, "silences", None)      # a video being written
-            if self.posts > 1 or self.pick_lock.locked() or getattr(silences, "busy", False):      # 1 is this request
+            writing = any(getattr(getattr(self, x, None), "busy", False) for x in ("silences", "captions"))      # a video
+            if self.posts > 1 or self.pick_lock.locked() or writing:      # 1 is this request
                 raise AppError("Cutwillow is still busy. Wait for it to finish.")
             self.patience()      # forgets windows that are long gone
             if set(self.windows) - {window}:
@@ -319,6 +320,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, self.server.silences.listen(self.video(q)))
         if path == "/api/silence/cut":
             return self.reply(200, self.server.silences.progress(self.video(q)))
+        if path == "/api/captions":
+            return self.reply(200, self.server.captions.listen(self.video(q), q.get("language") or "auto"))
+        if path == "/api/captions/add":
+            return self.reply(200, self.server.captions.progress(self.video(q)))
+        if path == "/api/captions/better":
+            return self.reply(200, self.server.better.look())
         if path == "/media":
             return self.file(self.video(q))
         if path == "/version":
@@ -384,7 +391,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"text": talk.write_down(base64.b64decode(b["sound"]))})
         if path == "/api/setup":
             return self.reply(200, {"changed": setup.set_up(b["folder"], command(), remove=bool(b.get("remove")))})
+        if path == "/api/captions/better":
+            return self.reply(200, self.server.better.start() if b.get("start") else self.server.better.stop())
         p = self.video(q)
+        if path == "/api/captions/quit":
+            self.server.captions.quit(p, b.get("language") or "auto")
+            return self.reply(200, {"ok": True})
+        if path == "/api/captions/add":
+            return self.reply(200, self.server.captions.start(p, b["lines"], b.get("size") or "medium", b.get("language"), b.get("into")))
+        if path == "/api/captions/stop":
+            return self.reply(200, self.server.captions.stop(p))
+        if path == "/api/captions/file":
+            return self.reply(200, {"name": os.path.basename(captions.save_file(p, b["lines"]))})
         if path == "/api/silence/cut":
             return self.reply(200, self.server.silences.start(p, b["cuts"], b.get("longer"), b.get("into")))
         if path == "/api/silence/stop":
@@ -399,6 +417,8 @@ class Handler(BaseHTTPRequestHandler):
             rules.add(os.path.dirname(p), b["key"], b.get("kind"), b.get("number"), b.get("text"), b.get("seconds"), b.get("box"), b.get("at") or 0)
         elif path == "/api/rule/remove":
             rules.remove(os.path.dirname(p), b["key"], b["id"])
+        elif path == "/api/rule/pause":
+            rules.pause(os.path.dirname(p), b["key"], b["paused"])
         elif path == "/api/rule/fine":
             rules.fine(os.path.dirname(p), b["key"], b["id"], b["number"], bool(b.get("on", True)))
         elif path == "/api/rule/ending":
@@ -480,7 +500,7 @@ def run(video=None, idle=180):
     if not waiting or not app.windows:
         open_window(app.url(video))
     last = time.time()
-    while not app.stop.is_set() and (app.busy or app.silences.busy or time.time() - app.last_seen < app.patience(idle)):      # the window checks in every few seconds
+    while not app.stop.is_set() and (app.busy or app.silences.busy or app.captions.busy or time.time() - app.last_seen < app.patience(idle)):      # the window checks in every few seconds
         app.stop.wait(5)
         if time.time() - last > 30:      # the computer was asleep: give the window time to check in
             app.last_seen = time.time()

@@ -1,6 +1,6 @@
 """Commands, mainly for an AI assistant that edits the video. With no command, the window opens."""
 import argparse, os, sys, time
-from . import APP_NAME, VERSION, check, history, library, notes, rules, setup
+from . import APP_NAME, VERSION, captions, check, history, library, notes, rules, setup
 from .files import AppError, clock, is_video
 
 GUIDE = """How to work on a video with {app}
@@ -11,7 +11,7 @@ In PowerShell, put & and a space in front of each command below.
    Each note has a time, an id and a still of that moment. Look at the still.
    If the person drew on it, the arrow, box or pen mark shows exactly what they mean.
    Notes from earlier versions that are still open are listed too, with the version they were written on.
-   The list can end with single changes to undo, with what failed before, with silences that Cutwillow cut, and with
+   The list can end with single changes to undo, with what failed before, with silences that Cutwillow cut or captions it added, and with
    the person's rules. Every version must follow the rules. Keep everything else exactly as it is.
 2. Make the edit and render to a NEW file in the same folder. Don't overwrite the old video.
 3. Keep it as the next version, one --change per thing you did and one --resolves per note you fixed:
@@ -109,6 +109,9 @@ def parser():
     a.add_argument("folder")
     a.add_argument("video")
     a.add_argument("number", nargs="?", type=lambda x: int(x.lstrip("vV")), help="the newest one if left out")
+    a = s.add_parser("captions", help="print the captions that Cutwillow put on a video, as subtitles")
+    a.add_argument("file")
+    a.add_argument("number", nargs="?", type=lambda x: int(x.lstrip("vV")), help="the version they were added in")
     a = s.add_parser("verify", help="check that every saved copy is intact")
     a.add_argument("folder", nargs="?", default=".")
     s.add_parser("guide", help="instructions for an AI assistant")
@@ -167,9 +170,12 @@ def run(args):
             print("Keep every other edit, also later ones, and move them with the video. Captions must stay on their words, and a part that comes back needs captions too if the rest has them.")
         for n, why in failed:
             print(f"Don't repeat what failed in V{n}: {why}")
-        for n, older, cuts in history.taken_out(path):
-            print(f"V{n} is V{older} with silences cut by Cutwillow. Work from this file, or cut these parts of V{older} again after rendering: "
-                  + ", ".join(f"{clock(a)}-{clock(b)}" for a, b in cuts))
+        for n, older, v in history.taken_out(path):
+            if v["tool"] == "captions":
+                print(f"V{n} is V{older} with captions put on by Cutwillow, and they must stay. Work from this file, or put the same words on again after rendering. 'captions' with this video and {n} prints them.")
+            else:
+                print(f"V{n} is V{older} with silences cut by Cutwillow. Work from this file, or cut these parts of V{older} again after rendering: "
+                      + ", ".join(f"{clock(a)}-{clock(b)}" for a, b in v["cuts"]))
         if h := history.lookup(path):
             for r in rules.shown(os.path.dirname(path), h["key"])["rules"]:
                 print(f"Rule for every version: {r['ask']}")
@@ -177,6 +183,13 @@ def run(args):
                 print(f"V{h['current']} broke a rule, put it right: {text}")
         if not found:
             print("No open notes.")
+    elif args.cmd == "captions":
+        h = history.lookup(os.path.abspath(args.file))
+        on = args.number or (history.captioned(os.path.abspath(args.file)) or {}).get("number") if h else None
+        v = history.version(os.path.dirname(os.path.abspath(args.file)), h["key"], on) if on else {}
+        if v.get("tool") != "captions":
+            raise AppError("Cutwillow put no captions on that version.")
+        print(captions.srt(v["captions"]["lines"]), end="")
     elif args.cmd == "save":
         key, v = history.save(args.file, args.prompt, args.summary, args.change, args.resolves, args.video, args.new, args.title, args.by,
                               False if args.video_only else args.project, args.made)

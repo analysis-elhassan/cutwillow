@@ -213,34 +213,41 @@ def _place(words, group):
     return out
 
 
+def _size_of(ws):
+    return sum(len(w[0]) + 1 for w in ws) - 1
+
+
+def _share(ws, most):
+    """A sentence that is too long for one caption, divided into about equal parts, at a comma where there is one. Never one word alone if it can be helped."""
+    if _size_of(ws) <= most and ws[-1][2] - ws[0][1] <= LONGEST:
+        return [ws]
+    ideal, best = _size_of(ws) / -(-_size_of(ws) // most), [(0, None)]
+    for j in range(1, len(ws) + 1):
+        ways = []
+        for i in range(j - 1, -1, -1):
+            n = _size_of(ws[i:j])
+            if i < j - 1 and (n > most or ws[j - 1][2] - ws[i][1] > LONGEST):
+                break
+            bad = ((n - ideal) / most) ** 2 + (0.3 if i == j - 1 else 0) + (0 if j == len(ws) or ws[j - 1][0][-1] in ",،;:" else 0.08)
+            ways.append((best[i][0] + bad, i))
+        best.append(min(ways))
+    out, j = [], len(ws)
+    while j:
+        i = best[j][1]
+        out.insert(0, ws[i:j])
+        j = i
+    return out
+
+
 def _lines(words, most):
     """Words -> captions of one short sentence or a part of it. words: [[text, start, end, sure]] in order"""
-    out, line = [], []
-    def size(ws):
-        return sum(len(w[0]) + 1 for w in ws) - 1
-    def done():
-        if line:
-            out.append(list(line))
-            line.clear()
+    parts = []
     for w in words:
-        if line and (w[1] - line[-1][2] >= 0.4 or line[-1][0][-1] in ENDS and size(line) > 8 or w[2] - line[0][1] > LONGEST):
-            done()
-        elif line and size([*line, w]) > most:
-            comma = max((i for i, x in enumerate(line) if x[0][-1] in ",،;:" and i >= len(line) // 3), default=None)
-            if comma is not None and comma + 1 < len(line):
-                rest = line[comma + 1:]
-                del line[comma + 1:]
-                done()
-                line.extend(rest)
-            else:
-                done()
-        line.append(w)
-    done()
-    # One word alone on the next caption looks wrong: the one before it shares.
-    for a, b in zip(out, out[1:]):
-        if len(b) == 1 and len(a) > 3 and b[0][1] - a[-1][2] < 0.4 and a[-1][0][-1] not in ENDS:
-            b[:0] = a[len(a) * 2 // 3:]
-            del a[len(a) * 2 // 3:]
+        if parts and w[1] - parts[-1][-1][2] < 0.4 and not (parts[-1][-1][0][-1] in ENDS and _size_of(parts[-1]) > 8):
+            parts[-1].append(w)
+        else:
+            parts.append([w])
+    out = [x for ws in parts for x in _share(ws, most)]
     made = []
     for i, ws in enumerate(out):
         after = out[i + 1][0][1] if i + 1 < len(out) else ws[-1][2] + SHORTEST
@@ -383,6 +390,13 @@ def add(path, lines, size="medium", language=None, job=None, into=None):
     folder, h, info = os.path.dirname(path), history.lookup(path), probe(path)
     if h and h["current"] and h["current"] != h["versions"][-1]["number"]:
         raise AppError(f"V{h['current']} isn't the newest version. Bring it back first.")
+    on, source = history.captioned(path), path
+    if on and not on["exact"]:
+        raise AppError(f"This video already has the captions from V{on['number']}, so new ones would cover them. Bring back V{on['number']} to change them.")
+    if on:      # corrected words go on the picture as it was before the first ones
+        source = history.object_path(folder, history.version(folder, h["key"], on["under"])["sha256"])
+        if not os.path.isfile(source):
+            raise AppError("The saved copy of the version without captions is missing.")
     if size not in SIZES or not info.get("duration"):
         raise AppError("This video can't be read. MP4 files work best.")
     lines = check_lines(lines, info["duration"])
@@ -392,11 +406,11 @@ def add(path, lines, size="medium", language=None, job=None, into=None):
     made, same = None, False
     try:
         with tempfile.TemporaryDirectory() as box:
-            width, height = (n // 2 * 2 for n in _size(path))
+            width, height = (n // 2 * 2 for n in _size(source))
             with open(os.path.join(box, "c.ass"), "w", encoding="utf-8") as f:
                 f.write(_ass(lines, width, height, size))
-            sound = ["-map", "0:a:0", "-c:a", *(["copy"] if silence.has_sound(path, "codec_name") == b"aac" else ["aac", "-b:a", "192k"])] if silence.has_sound(path) else []
-            silence.write(path, "[0:V:0]scale='trunc(iw/2)*2:trunc(ih/2)*2',format=yuv420p,ass=c.ass[v]", sound, info["duration"], tmp, job, "The video with captions", cwd=box)
+            sound = ["-map", "0:a:0", "-c:a", *(["copy"] if silence.has_sound(source, "codec_name") == b"aac" else ["aac", "-b:a", "192k"])] if silence.has_sound(source) else []
+            silence.write(source, "[0:V:0]scale='trunc(iw/2)*2:trunc(ih/2)*2',format=yuv420p,ass=c.ass[v]", sound, info["duration"], tmp, job, "The video with captions", cwd=box)
         if job.stop:
             raise Stopped
         with contextlib.suppress(OSError):
@@ -406,9 +420,10 @@ def add(path, lines, size="medium", language=None, job=None, into=None):
         made = silence.new_name(folder, h["versions"], "captions")
         os.rename(tmp, made)
         home = history.project_folder(folder, h["key"])
-        edits = [{"text": "Captions added", "label": "Captions added", "start": lines[0]["start"], "end": lines[-1]["end"]}]
-        history.save(made, video=h["key"], prompts=["Add captions"], summary="Captions added", made_by="Cutwillow, on this computer", changes=["Captions added"], project=None if home and os.path.isdir(home) else False,
-                     extra={"tool": "captions", "captions": {"language": language if language in LANGUAGES else None, "size": size, "lines": lines}, "edits": edits})
+        done = "Captions corrected" if on else "Captions added"
+        edits = [{"text": done, "label": done, "start": lines[0]["start"], "end": lines[-1]["end"]}]
+        history.save(made, video=h["key"], prompts=["Correct the captions" if on else "Add captions"], summary=done, made_by="Cutwillow, on this computer", changes=[done], project=None if home and os.path.isdir(home) else False,
+                     extra={"tool": "captions", "captions": {"under": on["under"] if on else h["current"], "language": language if language in LANGUAGES else None, "size": size, "lines": lines}, "edits": edits})
         return made
     except BaseException:
         if made:      # written by us a moment ago, and not kept as a version

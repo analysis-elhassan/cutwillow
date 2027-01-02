@@ -404,7 +404,7 @@ def check(folder, key, number):
     if not older:
         raise AppError(f"V{number} has no earlier version to compare with.")
     if v.get("tool"):
-        raise AppError(f"Cutwillow made V{number} itself, by cutting silences. There is no list from an assistant to check.")
+        raise AppError(f"Cutwillow made V{number} itself. There is no list from an assistant to check.")
     if not ready():
         raise AppError("Comparing versions needs FFmpeg, which isn't on this computer.")
     paths = [history.object_path(folder, x["sha256"]) for x in (older, v)]

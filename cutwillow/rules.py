@@ -34,14 +34,14 @@ def _path(folder, key):
 
 
 def _load(folder, key):
-    """-> {rules: [...], fine: {version: [ids]}}"""
+    """-> {rules: [...], fine: {version: [ids]}, paused: whether the person switched them all off for now}"""
     try:
         d = read_json(_path(folder, key))
     except FileNotFoundError:
-        return {"rules": [], "fine": {}}
+        return {"rules": [], "fine": {}, "paused": False}
     except ValueError:
         raise AppError(f"The rules of this video can't be read. They are in {_path(folder, key)}.")
-    return {"rules": [r for r in d.get("rules", []) if r.get("kind") in KINDS], "fine": d.get("fine", {})}
+    return {"rules": [r for r in d.get("rules", []) if r.get("kind") in KINDS], "fine": d.get("fine", {}), "paused": d.get("paused") is True}
 
 
 @contextlib.contextmanager
@@ -53,7 +53,15 @@ def _change(folder, key):
 
 
 def rules(folder, key):
-    return _load(folder, key)["rules"]
+    """The rules that hold now: none while they are switched off."""
+    d = _load(folder, key)
+    return [] if d["paused"] else d["rules"]
+
+
+def pause(folder, key, paused):
+    """All rules off, without losing them, or on again."""
+    with _change(folder, key) as d:
+        d["paused"] = bool(paused)
 
 
 def _long(s):
@@ -79,11 +87,11 @@ def words(r):
     return r["text"], "", r["text"]
 
 
-def shown(folder, key):
-    """The rules for the window and the assistant, without what was learned."""
+def shown(folder, key, paused=False):
+    """The rules for the window and the assistant, without what was learned. paused: also when they are switched off"""
     d = _load(folder, key)
-    out = [{**{k: r[k] for k in ("id", "kind", "version", "box", "seconds") if k in r}, **dict(zip(("title", "small", "ask"), words(r)))} for r in d["rules"]]
-    return {"rules": out, "fine": d["fine"]}
+    out = [{**{k: r[k] for k in ("id", "kind", "version", "box", "seconds") if k in r}, **dict(zip(("title", "small", "ask"), words(r)))} for r in d["rules"] if paused or not d["paused"]]
+    return {"rules": out, "fine": d["fine"], "paused": d["paused"]}
 
 
 def add(folder, key, kind, number=None, text=None, seconds=None, box=None, at=0):
@@ -156,9 +164,9 @@ def keep_ending(folder, key, id, number):
 
 def carry(folder, key, to, new_key):
     """A separate video keeps the rules. Its first version is the one to go by from then on."""
-    found = rules(folder, key)
-    if found:
-        write_json(_path(to, new_key), {"format": 1, "rules": [{**r, "version": 1} for r in found], "fine": {}})
+    d = _load(folder, key)
+    if d["rules"]:
+        write_json(_path(to, new_key), {"format": 1, "rules": [{**r, "version": 1} for r in d["rules"]], "fine": {}, "paused": d["paused"]})
 
 
 # ---------- looking at the video

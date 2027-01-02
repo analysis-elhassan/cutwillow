@@ -290,18 +290,43 @@ def keep_first(path, into=None):
 
 
 def taken_out(path):
-    """Silences that Cutwillow cut since an assistant last made a version. -> [(version, the one before it, [[start, end]])]
-    The project an assistant works from doesn't know about them, so a new render would bring them back."""
+    """What Cutwillow did itself since an assistant last made a version: silences it cut, and captions. -> [(number, the one it was made from, version)]
+    The project an assistant works from doesn't know about it, so a new render would lose it."""
     h, out = lookup(path), []
     if not h or not h["current"]:
         return out
     line, by = chain(h["versions"], h["current"]), {v["number"]: v for v in h["versions"]}
+    until = None
     for n, older in zip(line, line[1:]):
-        if by[n].get("tool") == "silences":
-            out.insert(0, (n, older, by[n]["cuts"]))
-        elif by[n]["kind"] != "restore":
+        if until and n != until:      # captions that were corrected in a later version
+            continue
+        until = None
+        if by[n]["kind"] == "restore":      # the same as the version it came from, which is next
+            continue
+        if by[n].get("tool") == "captions":
+            until = by[n]["captions"]["under"]
+            out.insert(0, (n, until, by[n]))
+        elif by[n].get("tool"):
+            out.insert(0, (n, older, by[n]))
+        else:
             break
     return out
+
+
+def captioned(path):
+    """The captions that Cutwillow put on this picture, if they are still in it. -> {number, under: the version without them, exact: nothing was done after}"""
+    h, exact = lookup(path), True
+    if h and h["current"]:
+        by = {v["number"]: v for v in h["versions"]}
+        for v in (by[n] for n in chain(h["versions"], h["current"])):
+            if v["kind"] == "restore":
+                continue
+            if v.get("tool") == "captions":
+                return {"number": v["number"], "under": v["captions"]["under"], "exact": exact}
+            if not v.get("tool"):
+                break
+            exact = False
+    return None
 
 
 def thumb_path(folder, sha):
