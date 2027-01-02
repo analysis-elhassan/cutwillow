@@ -1104,6 +1104,19 @@ class Captions(Base):
             with self.assertRaisesRegex(AppError, "that language"):
                 captions.write_down(v, "xx")
 
+    def test_a_word_starts_where_the_one_before_it_ends(self):
+        name = os.path.join(self.dir, "a.json")
+        said = [(" We", 50), (" left", 80), (",", 82), (" the", 100), (" har", 130), ("bour", 160), (" now", 400)]      # where each part ends
+        files.write_json(name, {"result": {"language": "en"}, "transcription": [{"tokens": [{"text": t, "t_dtw": end, "p": 0.9} for t, end in said]}]})
+        words = captions._read(name)[1]
+        self.assertEqual([w[0] for w in words], ["We", "left,", "the", "harbour", "now"])
+        for w, (start, end) in zip(words, [(0.28, 0.5), (0.5, 0.8), (0.8, 1.0), (1.13, 1.6), (3.73, 4.0)]):      # "now" comes after a pause
+            self.assertAlmostEqual(w[1], start, delta=0.01, msg=w)
+            self.assertAlmostEqual(w[3], end, delta=0.01, msg=w)
+        placed = captions._place([[t, a, p, b] for t, a, p, b in words], [[0.2, 1.7], [3.6, 4.2]])
+        self.assertEqual([w[4] for w in placed], [0, 0, 0, 0, 1])
+        self.assertEqual((placed[0][1], placed[3][2], placed[4][1]), (0.2, 1.7, 3.6))
+
     def test_long_sentences_are_divided_into_even_lines(self):
         said = "The water was so still, that you could hear the oars of the other boats far away on the lake".split()
         words = [[w, 1 + i * 0.3, 1.3 + i * 0.3, 0.9] for i, w in enumerate(said)]

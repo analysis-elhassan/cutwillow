@@ -169,10 +169,11 @@ def _whisper(names, language, job, step, better=False):
 
 
 def _read(name):
-    """-> (language, [[text, when it is said, how sure from 0 to 1]])"""
+    """-> (language, [[text, start, how sure from 0 to 1, end]])
+    The time that comes with a token is where it ends. So a word starts where the one before it ends, or later after a short pause."""
     with open(name, "rb") as f:
         d = json.loads(f.read().decode("latin-1"), strict=False)      # one letter can be divided over two tokens, so the bytes are joined first
-    out = []
+    out, before = [], 0.0
     for s in d["transcription"]:
         fresh = True
         for k in s["tokens"]:
@@ -180,17 +181,20 @@ def _read(name):
             if t.startswith("[_"):
                 continue
             if fresh or t.startswith(" ") or not out:
-                out.append([t, k["t_dtw"] / 100, 1.0])
+                out.append([t, before, 1.0, k["t_dtw"] / 100])
             else:
                 out[-1][0] += t
             fresh = False
             if re.search(r"[^\W_]|[\x80-\xff]", t):      # not for a comma
                 out[-1][2] = min(out[-1][2], k["p"])
+                out[-1][3] = before = k["t_dtw"] / 100
     text = re.sub(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|\xe2\x99\xaa", lambda m: "\0" * len(m[0]), "".join(w[0] for w in out))      # [Applause], (door closes)
     at = 0
     for w in out:
         w[0], at = text[at:at + len(w[0])].replace("\0", "").encode("latin-1").decode("utf-8", "ignore").strip(), at + len(w[0])
     out = [w for w in out if re.search(r"\w", w[0])]
+    for w in out:
+        w[1] = max(w[1], w[3] - 0.12 - 0.05 * len(w[0]), 0.0)      # longer than people take for a word this long: there was a pause before it
     if len(out) >= 8 and len({w[0].lower() for w in out}) <= len(out) // 6:      # the same word again and again: nobody said that
         out = []
     return d["result"]["language"], out
@@ -199,10 +203,10 @@ def _read(name):
 def _place(words, group):
     """Give each word its stretch of talking. The first word there starts with the sound, and the last one ends with it. -> [[text, start, end, sure, stretch]]"""
     def far(g, t):
-        return 0 if g[0] - 0.25 <= t <= g[1] else min(abs(t - g[0]), abs(t - g[1]))
+        return 0 if g[0] <= t <= g[1] + 0.25 else min(abs(t - g[0]), abs(t - g[1]))
     out, last = [], 0
-    for text, t, sure in words:
-        last = max(last, min(range(len(group)), key=lambda i: far(group[i], t)))      # words come in order
+    for text, t, sure, end in words:
+        last = max(last, min(range(len(group)), key=lambda i: far(group[i], end)))      # words come in order
         out.append([text, max(t, out[-1][1] if out else 0), 0, sure, last])
     for i, w in enumerate(out):
         a, b = group[w[4]]
@@ -299,7 +303,7 @@ def write_down(path, language="auto", job=None):
         _whisper([n for n, _ in pieces], language, job, step, better)
         words, missed = [], []
         for g, (name, at) in zip(groups, pieces):
-            said = _place([[t, s + at, p] for t, s, p in _read(name + ".json")[1]], g)
+            said = _place([[t, s + at, p, e + at] for t, s, p, e in _read(name + ".json")[1]], g)
             words += said
             if len(g) > 1:      # now and then a sentence is skipped
                 missed += [s for i, s in enumerate(g) if s[1] - s[0] >= 0.8 and not any(w[4] == i for w in said)]
@@ -307,7 +311,7 @@ def write_down(path, language="auto", job=None):
             again = [sound(f"again{i}.wav", *s) for i, s in enumerate(missed)]
             _whisper([n for n, _ in again], language, job, lambda n: None, better)
             for s, (name, at) in zip(missed, again):
-                words += _place([[t, a + at, p] for t, a, p in _read(name + ".json")[1]], [s])
+                words += _place([[t, a + at, p, e + at] for t, a, p, e in _read(name + ".json")[1]], [s])
     words.sort(key=lambda w: w[1])
     lines = _lines([w[:4] for w in words], WIDE if wide else TALL)
     return {"language": language, "lines": lines, **({} if lines else {"why": "No words were heard in this video."})}
