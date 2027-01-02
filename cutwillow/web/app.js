@@ -55,12 +55,13 @@ async function call(p, args, body) {
   if (!r.ok) throw new Error(d.error || "Something went wrong.");
   return d;
 }
+const pause = ms => new Promise(r => setTimeout(r, ms));
 const act = (p, body) => call(p, { path: info.path }, body);
 
 /* ---------- versions: which one is showing, and how they follow from each other ---------- */
 const all = () => info?.history?.versions || [];
 const ver = n => all().find(x => x.number === n);
-const parent = x => ver(x.kind === "restore" ? x.from : x.number - 1);      // after going back to V1, the next version follows V1
+const parent = x => ver(x.kind === "restore" ? x.from : x.base || x.number - 1);      // after going back to V1, the next version follows V1. base: a quick edit made on an older version
 function chain(x) {      // a version and everything it was built on, newest first
   const out = [];
   for (; x && !out.includes(x); x = parent(x)) out.push(x);
@@ -70,6 +71,16 @@ function chain(x) {      // a version and everything it was built on, newest fir
 const me = () => cmp ? ver(cmp.b) : old || ver(info.history?.current) || null;
 /* The same, but for a file that changed since: the version it was last saved as. */
 const lastSaved = () => all().filter(x => x.file.toLowerCase() === info.name.toLowerCase()).at(-1) || null;
+/* The first version of a video is shown as Original, also when it was saved long ago. Only the name on screen: its number and saved words stay. */
+const isFirst = x => x.number === 1 && x.kind === "save";
+const named = x => isFirst(x) ? "Original (V1)" : "V" + x.number;
+const told = x => isFirst(x) && /^(First version|Original)$/.test(x.summary) ? "" : x.summary;
+const titled = x => named(x) + (told(x) ? ": " + told(x) : "");
+/* A video that was just opened is the original too. No copy of it is made until the first edit or request, and nothing on
+   the screen may say otherwise. replaced: files another program changed before there was a copy. separate: files that hold
+   the same video as a saved version, and that the person wants to keep apart. nextOf: what the person said a file follows. */
+const replaced = new Set(), separate = new Set(), nextOf = new Map();
+const isNew = () => !!info && !info.history && !replaced.has(info.path);
 const near = () => me() || lastSaved();
 const canWrite = () => !!info && !old && !cmp;
 
@@ -150,6 +161,7 @@ function finding(e) {      // the small line under a change: what the video says
   const c = e.found;
   if (!c || c.state === "none") return null;
   if (c.state === "seen") return say(c.kind === "sound" ? "Change heard here" : "Change seen here", "yes");
+  if (c.state === "added") return say("Not checked, because this part is new", "");
   if (c.state === "unseen") return say("No change seen here", "no");
   const by = Math.abs(c.total), whole = by < 0.05 ? "the video is as long as before" : `the whole video is ${count(by, "second")} ${c.total < 0 ? "shorter" : "longer"}`;
   return c.state === "length" ? say("Length matches: " + whole.replace("the whole video is ", ""), "yes") : say("Length doesn't match: " + whole, "no");
@@ -187,7 +199,7 @@ async function openPath(path, at = 0) {
   try { info = await call("api/open", { path }); }
   catch (e) { return status(e.message); }
   status("");
-  cancelNote();
+  words = null; cancelNote();
   old = cmp = sel = null;
   $("empty").hidden = true; document.querySelector("main").hidden = $("nameWrap").hidden = $("focusBtn").hidden = false;
   document.title = info.name + " - Cutwillow";
@@ -218,7 +230,7 @@ function setSource(video, src, at) {
 }
 /* Put the right pictures on screen. */
 function load(at = v.currentTime) {
-  setSource(v, source(me()), at);
+  setSource(v, words?.under ? url("version", { path: info.path, key: info.history.key, n: words.under }) : source(me()), at);
   if (cmp) setSource(a, url("version", { path: info.path, key: info.history.key, n: cmp.a }), moveTime(ver(cmp.b), ver(cmp.a), at));
   else if (a.hasAttribute("src")) { a.pause(); a.removeAttribute("src"); a.load(); }
   setSound();
@@ -242,6 +254,9 @@ addEventListener("drop", async e => {
 
 /* ---------- top bar ---------- */
 function renderTop() {
+  $("rulesBtn").hidden = false; $("rulesBtn").setAttribute("aria-pressed", !!ruling);
+  const bad = brokenRules().length;
+  $("rulesBtn").replaceChildren("My rules", bad ? el("span", { className: "bad", textContent: `${bad} broken` }) : "");
   const h = info.history, x = me();
   $("name").textContent = h ? h.title : info.name;
   $("nameBtn").title = info.path;
@@ -271,8 +286,10 @@ $("focusBtn").onclick = togglePanels;
 
 /* ---------- drawing the page ---------- */
 function render() {
-  $("toolsBtn").hidden = !info.tools || !canWrite();
-  renderTop(); renderTree(); renderCompare(); renderStrip(); renderStory(); renderTray(); showInk(); askChecks();
+  $("quick").hidden = !info.tools || !canWrite();
+  $("cutBtn").setAttribute("aria-pressed", !!quiet);
+  $("captionBtn").hidden = !info.captions; $("captionBtn").setAttribute("aria-pressed", !!words); $("captionBtn").lastChild.textContent = info.history?.captioned?.exact ? "Correct captions" : "Automatic captions";
+  renderTop(); renderTree(); renderCompare(); renderStrip(); renderStory(); renderTray(); showInk(); showPlaces(); askRules(); askChecks();
 }
 
 /* The tree: newest on top. The line of the newest version is the trunk; what was left behind when going back, and separate
@@ -281,23 +298,24 @@ function renderTree() {
   const h = info.history, find = $("search").value.trim().toLowerCase(), past = all(), lane = new Map(), now = me();
   for (const x of [...past].reverse()) if (!lane.has(x)) { const free = lane.size ? Math.max(...lane.values()) + 1 : 0; for (const y of chain(x)) { if (lane.has(y)) break; lane.set(y, free); } }
   const rows = [], beside = Math.max(0, ...lane.values()) + 1;      // clear of every line that passes by
-  if (!ver(h?.current)) rows.push({ x: 0, from: lastSaved(), id: "now", on: !now, name: "Not saved", text: lastSaved() ? `Changed since V${lastSaved().number}` : info.name, small: "Press “Save as version” to keep it", click: () => watch(null) });
+  if (isNew()) rows.push({ x: 0, from: null, id: "now", on: !now, name: "Original (V1)", text: info.name, small: "Kept automatically at your first edit", click: () => watch(null) });
+  else if (!ver(h?.current)) rows.push({ x: 0, from: lastSaved(), id: "now", on: !now, name: "Not saved", text: lastSaved() ? `Changed since V${lastSaved().number}` : "Changed before a copy was kept", small: "Press “Save as version” to keep it", click: () => watch(null) });
   for (const x of [...past].reverse()) {
     for (const f of h.forks.filter(f => f.number === x.number).reverse()) rows.push({ x: beside, from: x, id: f.id, apart: true, gone: f.missing || !f.video, name: "Branch", text: f.title,
       small: f.missing ? "Its folder can't be found" : f.video ? "Separate video, opens on click" : "Its video file is gone", click: f.video ? () => openPath(f.video) : null });
-    rows.push({ x: lane.get(x), from: parent(x), id: x, on: x === now, version: x, name: "V" + x.number, text: x.summary,
+    rows.push({ x: lane.get(x), from: parent(x), id: x, on: x === now, version: x, name: named(x), text: told(x),
       small: [x.duration ? short(x.duration) : null, size(x.size)].filter(Boolean).join(", "), click: () => cmp ? compareWith(x) : watch(x) });
   }
   if (h?.origin) rows.push({ x: 0, from: null, id: "origin", apart: true, gone: !h.origin.video, name: "From", text: `${h.origin.title} V${h.origin.number}`, small: h.origin.video ? "The original, opens on click" : "The original can't be found", click: h.origin.video ? () => openPath(h.origin.video) : null });
   if (h?.origin && past.length) rows.find(r => r.id === past[0]).from = "origin";
-  const text = r => r.version ? ["V" + r.version.number, r.version.summary, ...r.version.prompts, ...r.version.changes, r.version.why, ...r.version.resolved.map(n => n.text)].join("\n") : r.name + " " + r.text;
+  const text = r => r.version ? [r.name, "V" + r.version.number, r.version.summary, ...r.version.prompts, ...r.version.changes, r.version.why, ...r.version.resolved.map(n => n.text)].join("\n") : r.name + " " + r.text;
   const seen = rows.filter(r => !find || text(r).toLowerCase().includes(find));
   const at = r => 13 + Math.min(r.x, 4) * 16, spots = new Map();
   const cards = seen.map(r => {
-    const b = el("button", { className: "ver" + (r.apart ? " apart" : "") + (r.gone ? " gone" : ""), disabled: !r.click, title: r.text, onclick: r.click },
+    const b = el("button", { className: "ver" + (r.apart ? " apart" : "") + (r.gone ? " gone" : ""), disabled: !r.click, title: r.text || r.name, onclick: r.click },
       r.version ? el("span", { className: "th" }, r.version.thumb ? el("img", { alt: "", src: url("thumb", { path: info.path, key: h.key, n: r.version.number }) }) : null) : null,
       el("span", { className: "ttl" }, el("b", { textContent: r.name }), r.text), el("small", { textContent: r.small }),
-      r.version?.mark ? el("span", { className: "badge " + r.version.mark, textContent: r.version.mark === "best" ? "Best so far" : "Didn't work" }) : null);
+      r.version?.mark ? el("span", { className: "badge " + r.version.mark, textContent: r.version.mark === "best" ? "Best so far" : "Didn't work" }) : null, broke(r.version));
     b.setAttribute("aria-current", !!r.on);
     b.style.marginLeft = at(r) + 13 + "px"; b.style.width = `calc(100% - ${at(r) + 13}px)`;
     spots.set(r.id, b);
@@ -358,11 +376,13 @@ async function thumbnail(src) {
 const length = () => v.duration || me()?.duration || 0;
 const share = t => length() ? Math.min(100, Math.max(0, t / length() * 100)) : 0;
 function renderStrip() {
-  $("labC").textContent = quiet ? "Sound" : "Changed";
+  $("labC").textContent = quiet ? "Sound" : words ? "Captions" : "Changed";
   const d = length(), list = changes(), placed = list.filter(e => e.start !== undefined).sort((p, q) => p.start - q.start), wide = $("lane").clientWidth || 600;
   const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600].find(s => d / s <= Math.max(3, wide / 70)) || 7200;
   $("ruler").replaceChildren(...Array.from({ length: d ? Math.ceil(d / step) : 0 }, (_, i) => { const m = el("i", { textContent: short(i * step) }); m.style.left = share(i * step) + "%"; return m; }));
+  drawRules();
   if (quiet) { drawSound(); return tick(); }
+  if (words) { drawCaptions(); return tick(); }
   const many = placed.filter(e => e.by.tool).length > 8;
   const ends = [], least = Math.min(1, (many ? 8 : 92) / wide) * d;      // wide enough to read a word or two
   $("lane").replaceChildren(...(d ? placed : []).map(e => {
@@ -375,7 +395,7 @@ function renderStrip() {
     b.style.left = share(from) + "%"; b.style.width = `calc(${share(to) - share(from)}% - 2px)`; b.style.top = 3 + r * 29 + "px";
     return b;
   }));
-  if (!placed.length) $("lane").append(el("span", { textContent: list.length ? "No times given for these changes" : me() ? "Nothing listed" : "Not saved as a version yet" }));
+  if (!placed.length) $("lane").append(el("span", { textContent: list.length ? "No times given for these changes" : me() ? "Nothing listed" : isNew() ? "No changes yet" : "Not saved as a version yet" }));
   const tall = Math.max(1, ends.length) * 29 + 3;
   $("lane").style.height = tall + "px"; $("labC").style.height = Math.min(tall, 119) + "px";
   $("pins").replaceChildren(...(d ? myNotes() : []).map((n, i) => {
@@ -403,9 +423,25 @@ function changeRow(e) {
   b.ariaLabel = `${b.textContent}: ${e.label}`;
   return el("div", { className: "cr" + (e.undo ? " off" : "") }, changeLine(e), b);
 }
+/* Changes from the versions this one was built on. The wish to undo one is kept with this version, so it ends with the next one. */
+function earlierChanges() {
+  const x = me();
+  if (!x || !canWrite()) return [];
+  const line = chain(x), has = (y, n, i) => y.earlier.some(([p, q]) => p === n && q === i);
+  return line.slice(1).filter(y => !y.tool).flatMap(y => y.edits.map((e, i) => {
+    const asked = line.slice(1).find(z => z === y ? z.undo.includes(i) : has(z, y.number, i));
+    return { ...e, by: y, i, undo: has(x, y.number, i), asked: asked?.number, ...(e.start === undefined ? {} : { start: moveTime(y, x, e.start), end: moveTime(y, x, e.end) }) };
+  }));
+}
+function earlierRow(e) {
+  const x = me(), b = el("button", { className: "u", textContent: e.undo ? "Keep it" : "Undo", title: e.undo ? "" : "Asks your assistant to undo only this change and keep what came after it",
+    onclick: () => setMark(x, { earlier: e.undo ? x.earlier.filter(([n, i]) => n !== e.by.number || i !== e.i) : [...x.earlier, [e.by.number, e.i]] }) });
+  b.ariaLabel = `${b.textContent}: ${e.label}, from V${e.by.number}`;
+  return el("div", { className: "cr" + (e.undo ? " off" : "") }, changeLine(e), b);
+}
 /* What you think of a version: the best so far, or what didn't work and why. Clicking again takes it back. */
 async function setMark(x, change) {
-  try { info = await act("api/version/mark", { key: info.history.key, number: x.number, mark: x.mark, why: x.why, undo: x.undo, ...change }); if (old) old = ver(old.number); render(); return true; }
+  try { info = await act("api/version/mark", { key: info.history.key, number: x.number, mark: x.mark, why: x.why, undo: x.undo, earlier: x.earlier, ...change }); if (old) old = ver(old.number); render(); return true; }
   catch (e) { status("Couldn't save: " + e.message); return false; }
 }
 function verdict(x) {
@@ -415,7 +451,8 @@ function verdict(x) {
   return [el("div", { className: "acts verdict" }, one("best", "Best so far"), one("bad", "Didn't work"), x !== all().at(-1) || !x.live ? line("Bring it back", () => bringBack(x)) : null), why];
 }
 function changeLine(e) {
-  const fix = fixedNote(e), extra = [finding(e), fix ? el("small", { textContent: "Fixes your note: " + fix.text }) : null, cmp ? el("small", { textContent: "Changed in V" + e.by.number }) : null];
+  const fix = fixedNote(e), extra = [finding(e), fix ? el("small", { textContent: "Fixes your note: " + fix.text }) : null, cmp || e.by !== me() ? el("small", { textContent: "Changed in V" + e.by.number }) : null,
+    e.asked ? el("small", { textContent: `You asked to undo this on V${e.asked}` }) : null];
   if (e.start === undefined) return el("div", { className: "row still" }, el("time", { textContent: "–", title: "No time given" }), el("span", {}, capital(e.label), e.extra ? null : el("small", { textContent: "No time given" }), ...extra.filter(Boolean)));
   const b = el("button", { className: "row" + (e.shift < 0 ? " cutr" : ""), onclick: () => go(e.start) }, el("time", { textContent: short(e.start) }), el("span", {}, capital(e.label), ...extra.filter(Boolean)));
   b.dataset.a = e.start; b.dataset.b = e.end;
@@ -432,21 +469,28 @@ function noteRow(n) {
     line("Edit", () => { const t = prompt(`Edit the note at ${fmt(n.seconds)}`, n.text); if (t?.trim()) noteAct2(n, "update", { text: t }); }),
     line("Delete", () => { if (confirm(`Delete the note at ${fmt(n.seconds)}?`)) noteAct2(n, "delete"); })))];
 }
+/* For a person, such as a client or an editor: no folders, ids or commands. */
+function noteList(notes) {
+  const x = me(), one = n => `${fmt(n.at)}  ${n.text.replace(/\s*\n+\s*/g, " ")}${n.drawing ? " (I also drew on the picture here)" : ""}`, open = notes.filter(n => !n.done), done = notes.filter(n => n.done);
+  return [`Notes on ${info.name}${x ? ` (V${x.number})` : ""}`, ...(open.length ? ["", ...open.map(one)] : []), ...(done.length ? ["", "Already done:", ...done.map(one)] : [])].join("\n");
+}
 function renderStory() {
   const x = me(), h = info.history, list = changes(), notes = myNotes(), out = [];
   const head = t => out.push(el("h3", { textContent: t }));
   if (quiet) return $("story").replaceChildren(...silenceStory());
+  if (words) { if (!$("story").contains(document.activeElement?.closest?.(".say"))) $("story").replaceChildren(...wordsStory()); return; }      // not while someone is typing there
+  if (ruling) return $("story").replaceChildren(...rulesStory());
   if (cmp) {
     const o = ver(cmp.a), left = between(o, x).up, diff = x.duration && o.duration ? Math.round((x.duration - o.duration) * 10) / 10 : null;
-    out.push(el("h2", { textContent: `V${o.number} to V${x.number}` }), el("p", { className: "meta", textContent: count(list.filter(e => !e.extra).length, "change") + (diff === null ? "" : diff ? `, ${count(Math.abs(diff), "second")} ${diff < 0 ? "shorter" : "longer"}` : ", same length") }));
+    out.push(el("h2", { textContent: `${named(o)} to ${named(x)}` }), el("p", { className: "meta", textContent: count(list.filter(e => !e.extra).length, "change") + (diff === null ? "" : diff ? `, ${count(Math.abs(diff), "second")} ${diff < 0 ? "shorter" : "longer"}` : ", same length") }));
     out.push(el("div", { className: "acts" }, line("Bring back V" + o.number, () => bringBack(o))));
     if (left.length) out.push(el("p", { className: "meta", textContent: `V${x.number} doesn't build on ${left.map(y => "V" + y.number).reverse().join(", ")}, so those changes aren't in it.` }));
   } else if (x) {
-    out.push(el("h2", { textContent: `V${x.number}: ${x.summary}` }), el("p", { className: "meta", textContent: when(x.saved) + (x.madeBy ? `, by ${x.madeBy}` : ""), title: x.file }));
+    out.push(el("h2", { textContent: titled(x) }), el("p", { className: "meta", textContent: when(x.saved) + (x.madeBy ? `, by ${x.madeBy}` : ""), title: x.file }));
     if (x.kind === "fork") out.push(el("p", { className: "meta", textContent: `Started from ${x.from.title} V${x.from.number}. The original isn't affected by changes here.` }));
-    out.push(...verdict(x));
+    out.push(...verdict(x), ...ruleAnswers(x));
   } else {
-    out.push(el("h2", { textContent: info.name }), el("p", { className: "meta", textContent: near() ? `This file changed since it was saved as V${near().number}.` : "Not saved as a version yet. Save it to keep a full copy in this folder, so you can always come back to it." }));
+    out.push(el("h2", { textContent: info.name }), el("p", { className: "meta", textContent: near() ? `This file changed since it was saved as V${near().number}.` : isNew() ? "Original (V1). There is no copy yet. Cutwillow makes one by itself at your first edit, or when you copy a request for your assistant." : "Another program changed this file before Cutwillow made a copy, so the earlier one isn't here. Save it as a version to keep it as it is now." }));
   }
   for (const y of cmp ? [ver(cmp.a), ...between(ver(cmp.a), x).down] : x ? [x] : []) {
     if (y.prompts.length) head(cmp ? `You asked for V${y.number}` : "You asked");
@@ -455,6 +499,8 @@ function renderStory() {
   const busy = (cmp ? between(ver(cmp.a), x).down : x ? [x] : []).map(y => checks.get(checkId(y))), more = busy.reduce((s, c) => s + (c?.more || 0), 0);
   if (!cmp && x?.tool && list.length > 8) out.push(el("h3", { textContent: "What changed" }), el("details", {}, el("summary", { textContent: `See all ${list.length} cuts` }), ...list.map(changeRow)));
   else if (list.length) { head("What changed"); out.push(...list.filter(e => e.start === undefined).map(changeRow), ...list.filter(e => e.start !== undefined).sort((p, q) => p.start - q.start).map(changeRow)); }
+  const before = earlierChanges();
+  if (before.length) out.push(el("details", { id: "earlier", open: $("earlier")?.open || before.some(e => e.undo) }, el("summary", { textContent: `Changes from earlier versions (${before.length})` }), ...before.map(earlierRow)));
   if (busy.some(c => c?.state === "working")) out.push(el("p", { className: "meta", role: "status", textContent: "Checking this list against the video. A long video takes a few minutes; you can keep working." }));
   else if (busy.some(c => c?.state === "failed")) out.push(el("p", { className: "meta", textContent: busy.find(c => c?.state === "failed").why }));
   if (more) out.push(el("p", { className: "meta", textContent: `And ${more} more places that weren't mentioned.` }));
@@ -462,7 +508,7 @@ function renderStory() {
     const rest = x.resolved.filter(n => !x.edits.some(e => e.note === n.id));
     if (rest.length) { head("Notes this version fixed"); out.push(...rest.map(n => el("div", { className: "row still n" }, el("time", { textContent: short(n.seconds || 0), title: "The time in the earlier version" }), el("span", { textContent: n.text })))); }
   }
-  head("Your notes");
+  out.push(el("div", { className: "headed" }, el("h3", { textContent: "Your notes" }), notes.length && !info.notesDamaged ? line("Copy notes", () => copy(noteList(notes), "Your notes are copied. Paste them into a message."), { title: "A simple list to send to someone else" }) : ""));
   if (info.notesDamaged) out.push(el("p", { className: "error", textContent: `The notes file for this video can't be read. It is still in ${info.notesFolder}. If you add a note, Cutwillow keeps the unreadable file under a new name.` }));
   else if (!notes.length) out.push(el("p", { className: "meta", textContent: canWrite() ? "None yet. Pause where something looks wrong and press N." : "None." }));
   out.push(...notes.flatMap(noteRow));
@@ -484,29 +530,67 @@ function renderStory() {
 }
 
 /* ---------- the request for the assistant ---------- */
-const undone = () => cmp ? [] : changes().filter(e => e.undo);
+const undone = () => cmp ? [] : [...changes(), ...earlierChanges()].filter(e => e.undo);
 function message() {
   const open = openNotes(), h = info.history, x = me(), failed = all().filter(y => y.mark === "bad" && y.why && y !== x);
   return `Please make a new version of "${info.name}" in "${info.folder}"${x ? ` (V${x.number} of ${h.title})` : ""}.
-${open.length ? `Apply ${open.length === 1 ? "this open note" : `these ${open.length} open notes`}. Stills are in "${info.notesFolder}".\n` : ""}${open.map(n => `- ${fmt(n.at)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}${n.own ? "" : ` (written on V${n.version} at ${fmt(n.seconds)})`}${n.drawing ? " (I drew on the still to show where)" : ""}\n`).join("")}${undone().map(e => `- Undo only this change: ${e.text}\n`).join("")}Keep everything else exactly as it is.
-${(h?.takenOut || []).map(t => `V${t.number} is V${t.from} with silences cut by Cutwillow, and they must stay out. Work from this file, or cut these parts of V${t.from} again after rendering: ${t.cuts.map(([p, q]) => `${fmt(p)}-${fmt(q)}`).join(", ")}\n`).join("")}${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}
+${open.length ? `Apply ${open.length === 1 ? "this open note" : `these ${open.length} open notes`}. Stills are in "${info.notesFolder}".\n` : ""}${open.map(n => `- ${fmt(n.at)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}${n.own ? "" : ` (written on V${n.version} at ${fmt(n.seconds)})`}${n.drawing ? " (I drew on the still to show where)" : ""}\n`).join("")}${undone().map(e => `- Undo only this change: ${e.text}${e.by === x ? "" : ` (from V${e.by.number}, with the time it had there)`}\n`).join("")}${brokenRules().map(r => `- Put this right, V${x.number} broke my rule: ${r.title}${r.small ? ` (${r.small.charAt(0).toLowerCase() + r.small.slice(1)})` : ""}\n`).join("")}${undone().length ? "Keep every other edit, also later ones, and move them with the video. Captions must stay on their words, and a part that comes back needs captions too if the rest has them.\n" : ""}Keep everything else exactly as it is.
+${(h?.takenOut || []).map(t => `${t.base ? `V${t.number} was made from V${t.base}, so the edits of the versions between them aren't in it. Use the project files that were saved with V${t.base}.\n` : ""}V${t.number} is V${t.from} ${!t.cuts ? "with captions put on by Cutwillow, and they must stay. Work from this file, or put the same words on again after rendering; the guide below says how to print them" : `with silences cut by Cutwillow, and they must stay out. Work from this file, or cut these parts of V${t.from} again after rendering: ${t.cuts.map(([p, q]) => `${fmt(p)}-${fmt(q)}`).join(", ")}`}\n`).join("")}${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}${holding().length ? `\nMy rules, for every version:\n${holding().map(r => `- ${r.ask}\n`).join("")}` : ""}
 Render to a new file in the same folder and don't overwrite the original. Then keep it as a version with Cutwillow.
 Run this first for the exact commands (in PowerShell, put & in front): ${info.command} guide
 ${h ? `This video's history key is "${h.key}".` : "This video has no history yet, so save the original first with --new."}`;
 }
 function renderTray() {
-  const n = openNotes().length, u = undone().length, x = me();
+  const n = openNotes().length, u = undone().length, x = me(), k = brokenRules().length;
   $("compose").hidden = pendingAt === null; $("request").hidden = pendingAt !== null;
   if (quiet && pendingAt === null) return void $("request").replaceChildren(...silenceTray());
+  if (words && pendingAt === null) return void $("request").replaceChildren(...wordsTray());
+  if (ruling && pendingAt === null) return void $("request").replaceChildren(...rulesTray());
   if (old) return void $("request").replaceChildren(el("p", { textContent: `V${x.number} is only in the history now. Bring it back to write notes on it or work from it.` }), el("button", { className: "gold wide", textContent: "Bring back V" + x.number, onclick: () => bringBack(x) }));
   if (cmp) return void $("request").replaceChildren(el("p", { textContent: `Press N to write a note on V${x.number} at this moment.` }));
+  if (info.sameAs && !separate.has(info.path)) return void $("request").replaceChildren(...sameTray());
   const next = el("b", { textContent: "Next: " });
-  if (!n && !u && !x) return void $("request").replaceChildren(el("p", {}, next, "save this video as a version, so you can always come back to it."), el("button", { className: "gold wide", textContent: "Save as version", onclick: () => $("saveVersionBtn").click() }));
-  if (!n && !u) return void $("request").replaceChildren(el("p", {}, next, "play the video. Where something looks wrong, press N and say what to change."));
+  if (!n && !u && !k && !x && !isNew()) return void $("request").replaceChildren(el("p", {}, next, "save this video as a version, so you can always come back to it."), el("button", { className: "gold wide", textContent: "Save as version", onclick: () => $("saveVersionBtn").click() }));
+  if (!n && !u && !k) return void $("request").replaceChildren(el("p", {}, next, "play the video. Where something looks wrong, press N and say what to change."));
   const opened = $("request").querySelector("details")?.open;
-  $("request").replaceChildren(el("p", {}, el("b", { textContent: [n && count(n, "open note"), u && `${count(u, "change")} to undo`].filter(Boolean).join(" and ") }), " will go into the next version. Paste the message into your assistant, such as Claude Code."),
-    el("button", { className: "gold wide", textContent: "Copy request for your assistant", onclick: () => copy(message(), "Request copied. Paste it into your assistant (Ctrl+V).") }),
+  $("request").replaceChildren(el("p", {}, el("b", { textContent: [n && count(n, "open note"), u && `${count(u, "change")} to undo`, k && `${count(k, "broken rule")} to put right`].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1") }), " will go into the next version. Paste the message into your assistant, such as Claude Code."),
+    ...x && x !== all().at(-1) ? [el("p", { className: "meta", textContent: `This starts from V${x.number}. Changes made after it won't be included. To keep them, open V${all().at(-1).number} and ask there.` })] : [],
+    follows(nextOf.get(info.path) || "", key => nextOf.set(info.path, key)) || "",
+    el("button", { className: "gold wide", textContent: "Copy request for your assistant", onclick: copyRequest }),
     el("details", { open: !!opened }, el("summary", { textContent: "See the message" }), el("pre", { textContent: message() })));
+}
+/* The same video again, under another name in this folder. */
+function sameTray() {
+  const { title, number, name, video } = info.sameAs, apart = line("Keep as a separate video", () => { separate.add(info.path); renderTray(); });
+  return [el("p", {}, el("b", { textContent: `This is the same video as ${title}, V${number}.` }), video ? " Open that one to go on with its versions." : ` Its versions are still here, but "${name}" isn't. To go on with them, give this file that name again.`),
+    video ? el("button", { className: "gold wide", textContent: "Open that one", onclick: () => openPath(video) }) : "", el("div", { className: "acts" }, apart)];
+}
+/* In a folder with other videos, only the person knows whether a new file is the next version of one of them. */
+function follows(value, pick) {
+  if (info.history || !info.histories.length) return null;
+  const into = el("select", { ariaLabel: "This video is", onchange: () => pick(into.value) },
+    el("option", { value: "", textContent: "a separate video" }), ...info.histories.map(h => el("option", { value: h.key, textContent: `the next version of ${h.title}` })));
+  into.value = value;
+  return el("label", { className: "into" }, "This video is ", into);
+}
+/* From here on an assistant works on the file, so it is kept before the message is handed over. */
+async function copyRequest() {
+  const done = "Request copied. Paste it into your assistant (Ctrl+V).";
+  if (info.history) return copy(message(), done);
+  const path = info.path, into = nextOf.get(path) || null, safe = done + (isNew() && !into ? " Your original is safe." : " This video is kept as it is now.");
+  status("Keeping a copy of your video first…");
+  const text = act("api/version/keep", { into }).then(d => {
+    if (info.path !== path) throw new Error("another video was opened.");
+    info = d; render();
+    return message();
+  });
+  text.catch(() => {});
+  try {      // copying is only allowed right after a click, and a big video takes longer, so the clipboard gets the promise
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then(t => new Blob([t], { type: "text/plain" })) })]);
+    status(safe);
+  } catch {
+    try { await copy(await text, safe); } catch (e) { status("Nothing was copied: " + e.message); }
+  }
 }
 async function copy(text, msg) {
   try { await navigator.clipboard.writeText(text); status(msg); } catch { prompt("Copy this:", text); }
@@ -515,6 +599,7 @@ async function copy(text, msg) {
 /* ---------- player ---------- */
 const PLAY = "M5 2.5v15l12-7.5z", PAUSE = "M5 3h4v14H5zM11 3h4v14h-4z";
 function tick() {
+  showPlaces(); showCaption();
   $("time").firstChild.textContent = fmt(v.currentTime); $("time").lastChild.textContent = " / " + fmt(v.duration);
   $("head").style.left = share(v.currentTime) + "%";
   for (const e of document.querySelectorAll("[data-a]")) e.classList.toggle("on", !e.classList.contains("cut") && !e.classList.contains("cutr") && v.currentTime >= +e.dataset.a - 0.02 && v.currentTime < Math.max(+e.dataset.b, +e.dataset.a + 0.4));
@@ -522,6 +607,7 @@ function tick() {
 function run() {      // while playing: a smooth playhead, and the older picture kept in step
   if (v.paused) return;
   skipSilence();
+  if (words?.until && v.currentTime >= words.until - 0.02) { words.until = 0; v.pause(); }
   tick(); if (cmp) follow();
   requestAnimationFrame(run);
 }
@@ -552,7 +638,7 @@ let sound = "v";      // which picture is heard: "v", "a" (the older one) or "" 
 function setSound() {
   if (!cmp && sound === "a") sound = "v";
   v.muted = sound !== "v"; a.muted = sound !== "a";
-  $("soundBtn").textContent = !sound ? "Sound off" : cmp ? `Sound: V${sound === "v" ? cmp.b : cmp.a}` : "Sound on";
+  $("soundBtn").textContent = !sound ? "Sound off" : cmp ? `Sound: ${named(ver(sound === "v" ? cmp.b : cmp.a))}` : "Sound on";
 }
 function nextSound() { const list = cmp ? ["v", "a", ""] : ["v", ""]; sound = list[(list.indexOf(sound) + 1) % list.length]; setSound(); }
 $("soundBtn").onclick = nextSound;
@@ -582,14 +668,14 @@ function renderCompare() {
   $("picA").hidden = !cmp || (how === "flip" && !flipped);
   $("slide").hidden = !cmp || how !== "wipe";
   $("tagB").hidden = !cmp && !old;
-  $("tagB").textContent = cmp ? "V" + cmp.b : old ? `Watching V${old.number}` : "";
+  $("tagB").textContent = cmp ? named(ver(cmp.b)) : old ? `Watching ${isFirst(old) ? "the original" : named(old)}` : "";
   $("picA").style.clipPath = cmp && how === "wipe" ? `inset(0 ${100 - wipe}% 0 0)` : "";
   $("wipeBar").style.left = wipe + "%";
   fit();
   if (!cmp) return;
-  $("tagA").textContent = "V" + cmp.a;
+  $("tagA").textContent = named(ver(cmp.a));
   for (const [s, n] of [[$("selA"), cmp.a], [$("selB"), cmp.b]]) {
-    s.replaceChildren(...[...all()].reverse().map(x => el("option", { value: x.number, textContent: `V${x.number}: ${x.summary}`.slice(0, 80) })));
+    s.replaceChildren(...[...all()].reverse().map(x => el("option", { value: x.number, textContent: titled(x).slice(0, 80) })));
     s.value = n;
   }
   for (const b of $("how").children) b.setAttribute("aria-pressed", b.dataset.how === how);
@@ -644,7 +730,7 @@ async function startNote() {
   if (old) return status(`V${old.number} is only in the history now. Bring it back to write notes on it.`);
   v.pause();
   sel = null;
-  if (quiet) { quiet = null; render(); }
+  if (quiet || ruling || words) { quiet = ruling = null; leaveWords(); render(); }
   if (pendingAt === null) pendingAt = v.currentTime;
   else if (!shapes.length) pendingAt = v.currentTime;      // a drawing belongs to the frame it was made on
   $("noteAt").textContent = fmt(pendingAt);
@@ -652,7 +738,7 @@ async function startNote() {
   if (!tool) setTool(lastTool);
   $("noteText").focus({ preventScroll: true });
 }
-function cancelNote() { quiet = null; stopTalk(false); pendingAt = null; $("noteText").value = ""; shapes = []; setTool(null); if (info) renderTray(); }
+function cancelNote() { quiet = ruling = null; leaveWords(); stopTalk(false); pendingAt = null; $("noteText").value = ""; shapes = []; setTool(null); if (info) renderTray(); }
 
 async function grabFrame() {
   if (!v.videoWidth) return null;
@@ -779,9 +865,10 @@ function paint(c, list) {
 }
 /* The drawing of the note being written, or of the note that was clicked, and only while its own frame is showing. */
 function showInk() {
-  const writing = pendingAt !== null, n = !writing && sel && info ? myNotes().find(n => n.id === sel && n.own && n.drawing) : null, at = writing ? pendingAt : n?.at;
-  const list = writing ? (live ? [...shapes, live] : shapes) : n?.drawing || [];
+  const marking = ruling?.add === "logo", writing = pendingAt !== null, n = !writing && sel && info ? myNotes().find(n => n.id === sel && n.own && n.drawing) : null, at = marking ? v.currentTime : writing ? pendingAt : n?.at;
+  const list = marking ? [live || ruling.box].filter(Boolean) : writing ? (live ? [...shapes, live] : shapes) : n?.drawing || [];
   ink.hidden = !v.videoWidth || !!cmp || at === undefined || !v.paused || Math.abs(v.currentTime - at) > 0.02 || !(tool || list.length);
+  if (marking && v.paused && v.videoWidth) ink.hidden = false;
   ink.classList.toggle("idle", !tool);
   $("tools").hidden = !writing;
   $("undo").disabled = !shapes.length;
@@ -824,6 +911,7 @@ ink.onpointerup = () => {
   if (!live) return;
   const xs = live.points.map(p => p[0]), ys = live.points.map(p => p[1]), done = live;
   live = null;
+  if (ruling) { if (Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 0.01) ruling.box = done; showInk(); return renderTray(); }
   if (Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 0.01) shapes.push(done);      // a plain click isn't a mark
   showInk(); $("noteText").focus();
 };
@@ -845,7 +933,7 @@ function closeSilence() { v.pause(); quiet = null; render(); }
 async function findSilences() {
   if (pendingAt !== null && ($("noteText").value.trim() || shapes.length)) return status("Save or cancel your note first.");
   cancelNote(); v.pause(); sel = null;
-  const mine = quiet = { path: info.path, stamp: info.stamp, heard: null, longer: 1, keep: new Set(), cutting: false, part: 0, skip: false, until: 0 };
+  const mine = quiet = { path: info.path, stamp: info.stamp, heard: null, longer: 1, keep: new Set(), cutting: false, part: 0, skip: false, until: 0, into: "" };
   render();
   const now = await call("api/silence/cut", { path: mine.path }).catch(() => null);
   if (quiet === mine && now?.state === "working") return followCut(mine);      // it was still cutting
@@ -857,14 +945,9 @@ async function findSilences() {
       await new Promise(done => setTimeout(done, 400));
     }
   } catch (e) { if (quiet !== mine) return; mine.heard = { why: e.message }; }
-  drawSilence();
+  drawSilence(); firstTime("silences");
 }
-$("findSilences").onclick = () => { $("toolsMenu").hidePopover(); findSilences(); };
-$("toolsMenu").addEventListener("toggle", e => {
-  if (e.newState !== "open") return;
-  const r = $("toolsBtn").getBoundingClientRect();
-  $("toolsMenu").style.left = Math.min(r.left, innerWidth - $("toolsMenu").offsetWidth - 8) + "px"; $("toolsMenu").style.bottom = innerHeight - r.top + 6 + "px";
-});
+$("cutBtn").onclick = () => quiet ? closeSilence() : findSilences();
 
 function drawSound() {
   const wave = quiet.heard?.wave || [], lane = $("lane");
@@ -884,7 +967,7 @@ function silenceStory() {
   const title = t => el("h2", { textContent: t }), text = t => el("p", { className: "meta", role: "status", textContent: t });
   if (quiet.cutting) return [title("Cutting the silences"), text("Cutwillow is writing the shorter video. A long video takes a while; you can keep working."), free];
   if (!h) return [title("Listening for pauses"), text("A long video can take a minute."), free];
-  if (h.why) return [title("Find silences"), text(h.why)];
+  if (h.why) return [title("Cut silences"), text(h.why)];
   const pick = el("div", { className: "seg", role: "group", ariaLabel: "Look for pauses longer than" }, ...LONGER.map(([n, label]) => {
     const b = el("button", { textContent: label, onclick: () => { quiet.longer = n; quiet.skip = false; v.pause(); drawSilence(); [...$("story").querySelectorAll(".seg button")].find(x => x.textContent === label)?.focus(); } });
     b.setAttribute("aria-pressed", quiet.longer === n);
@@ -901,6 +984,9 @@ function silenceStory() {
         line("Play", () => { quiet.skip = false; quiet.until = Math.min(h.duration, q + 1); seek(Math.max(0, p - 1)); v.play().catch(() => {}); renderTray(); }, { ariaLabel: `Play the pause at ${short(p)}` }));
     })].filter(Boolean);
 }
+/* What happens to the versions there are, before a quick edit. It may be made on an older one than the newest. */
+const staying = (x, last, what) => x === last ? `${isFirst(x) ? "Your original" : named(x)} stays exactly as it is.`
+  : `You are on ${named(x)}. ${what} V${x.number}, and the result is saved as your newest version. All your versions stay as they are.`;
 function silenceTray() {
   const x = ver(info.history?.current), last = all().at(-1), n = quiet.heard && !quiet.heard.why ? cuts().length : 0, close = el("button", { textContent: "Cancel", onclick: closeSilence });
   const gold = (text, onclick, off = false) => el("button", { className: "gold wide", textContent: text, onclick, disabled: off });
@@ -914,9 +1000,13 @@ function silenceTray() {
     renderTray();
   }, { disabled: !n });
   const acts = el("div", { className: "acts" }, listen, close);
-  if (!x) return [el("p", { textContent: "Save this video as a version first, so you can always come back to it." }), gold("Save as version", () => $("saveVersionBtn").click()), acts];
-  if (x !== last) return [el("p", { textContent: `V${x.number} isn't the newest version. Bring it back first, then cut its silences.` }), gold(`Bring back V${x.number}`, () => bringBack(x)), acts];
-  return [el("p", { textContent: `V${x.number} stays exactly as it is.` }), gold(n === 1 ? `Cut it and save as V${x.number + 1}` : `Cut them and save as V${x.number + 1}`, cutSilences, !n), acts];
+  const cut = number => gold(`${n === 1 ? "Cut the silence" : "Cut the silences"} and save as V${number}`, cutSilences, !n);
+  if (!x) {      // the video as it is now is kept first, by itself
+    const into = follows(quiet.into, key => { quiet.into = key; renderTray(); });
+    const first = (last?.number || info.histories.find(h => h.key === quiet.into)?.latest || 0) + 1;
+    return [into, el("p", { textContent: first === 1 && isNew() ? "Your original is kept first, so you can always go back." : `This video is kept as V${first} first, so you can always go back.` }), cut(first + 1), acts].filter(Boolean);
+  }
+  return [el("p", { textContent: staying(x, last, "The silences are cut from") }), cut(last.number + 1), acts];
 }
 function skipSilence() {
   if (!quiet) return;
@@ -928,28 +1018,572 @@ function skipSilence() {
 async function cutSilences() {
   const mine = quiet, list = cuts();
   v.pause(); mine.cutting = true; mine.skip = false; mine.part = 0; drawSilence();
-  try { await call("api/silence/cut", { path: mine.path }, { cuts: list, longer: mine.longer }); }
+  try { await call("api/silence/cut", { path: mine.path }, { cuts: list, longer: mine.longer, into: mine.into || null }); }
   catch (e) { mine.cutting = false; status(e.message); return quiet === mine && drawSilence(); }
   followCut(mine);
 }
+/* Wait for a video that is being written. -> how it ended */
+async function finished(what, path, show) {
+  for (let lost = 0;;) {
+    await pause(500);
+    let r;
+    try { r = await call(what, { path }); lost = 0; }
+    catch (e) { if (++lost < 10) continue; r = { state: "failed", why: e.message }; }
+    if (r.state !== "working") return r;
+    show(r.part);
+  }
+}
+async function openMade(video) {
+  await openPath(video);
+  const x = me(), p = x && parent(x);
+  if (p) status(`Saved as V${x.number}. ${isFirst(p) ? "Your original is safe." : `V${p.number} is still there.`}`, { [`Compare with ${isFirst(p) ? "the original" : named(p)}`]: () => compareNew(x) });
+}
 async function followCut(mine) {
   if (!mine.cutting) { mine.cutting = true; drawSilence(); }
-  let lost = 0;
-  for (;;) {
-    await new Promise(done => setTimeout(done, 500));
-    let r;
-    try { r = await call("api/silence/cut", { path: mine.path }); lost = 0; }
-    catch (e) { if (++lost < 10) continue; r = { state: "failed", why: e.message }; }
-    const here = quiet === mine;
-    if (r.state === "working") { mine.part = r.part; const bar = here && $("request").querySelector("progress"); if (bar) bar.value = r.part; continue; }
-    if (r.state === "done") {      // elsewhere in the window by now? Then the message about a new version says it.
-      if (here) { await openPath(r.video); const x = me(); if (x) status(`Saved as V${x.number}.`, { [`Compare with V${parent(x).number}`]: () => compareNew(x) }); }
-      return;
-    }
-    if (r.state === "stopped") status("Stopped. Nothing was changed."); else status(r.why || "The silences couldn't be cut. Nothing was changed.");
-    if (here) { mine.cutting = false; if (mine.heard) drawSilence(); else findSilences(); }
-    return;
+  const r = await finished("api/silence/cut", mine.path, part => { mine.part = part; const bar = quiet === mine && $("request").querySelector("progress"); if (bar) bar.value = part; });
+  const here = quiet === mine;
+  if (r.state === "done") return here ? openMade(r.video) : undefined;      // elsewhere in the window by now? Then the message about a new version says it.
+  if (r.state === "stopped") status("Stopped. No silences were cut."); else status(r.why || "The silences couldn't be cut. Nothing was changed.");
+  if (here) { mine.cutting = false; info = await call("api/open", { path: mine.path, refresh: 1 }).catch(() => info); if (quiet !== mine) return; render(); if (mine.heard) drawSilence(); else findSilences(); }
+}
+
+/* ---------- captions: written down on this computer, checked by the person, then put on the picture ---------- */
+let words = null;      // while it is open: { path, language, said, lines, part, style, tab, detail, chosen, under, adding, until, into, touched, better }
+const LANGUAGES = { en: "English", ar: "Arabic", fr: "French", de: "German", id: "Indonesian", pt: "Portuguese", es: "Spanish", tr: "Turkish", ur: "Urdu" };
+const drafts = new Map(), draftId = () => info.path + "\n" + info.stamp;      // closed without saving: corrections are still here the next time
+const improves = language => language && !["en", "es"].includes(language);      // the larger model is for the others
+const drawWords = () => { renderStrip(); renderStory(); renderTray(); showCaption(); };
+/* Leave it without a question: what was corrected stays in drafts. */
+function leaveWords() {
+  if (!words) return;
+  const other = words.under;
+  words = null; showCaption();
+  if (other) load();      // back from the picture without captions
+}
+function closeWords() {
+  if (words.path && !words.said && !words.adding) { act("api/captions/quit", { language: words.language }).catch(() => {}); drafts.delete(words.id); }
+  v.pause(); leaveWords(); render();
+}
+async function openWords() {
+  try { await getLooks(); } catch (e) { return status(e.message); }
+  if (pendingAt !== null && ($("noteText").value.trim() || shapes.length)) return status("Save or cancel your note first.");
+  cancelNote(); v.pause(); sel = null;
+  const on = info.history?.captioned, id = draftId(), mine = words = drafts.get(id) || { path: info.path, id, language: "auto", said: null, lines: [], part: 0, style: null, tab: "words", detail: false, chosen: {}, adding: false, until: 0, into: "", touched: false, better: null };
+  drafts.set(id, mine);
+  mine.until = 0; mine.style ||= { ...looks.last }; mine.tab = "words"; mine.detail = false;
+  if (on?.exact && !mine.under) {      // its own captions: correct them, on the picture without them
+    const c = ver(on.number).captions;
+    Object.assign(mine, { under: on.under, said: {}, language: c.language || "auto", style: c.style || { ...fresh("highlight"), size: c.size, place: c.place || "bottom" }, lines: c.lines.map(x => ({ ...x, heard: wordsOf(x.text), unsure: [] })) });
   }
+  render();
+  if (mine.under) load();
+  if (on && !on.exact) return;
+  const now = await call("api/captions/add", { path: mine.path }).catch(() => null);
+  if (words !== mine) return;
+  if (now?.state === "working") return followWords(mine);      // it was still writing the video
+  if (!mine.said) listen(mine); else firstTime("captions");
+  call("api/captions/better").then(d => { mine.better = d; if (words !== mine) return; if (d.stage === "downloading") followBetter(mine); else drawWords(); }).catch(() => {});
+}
+$("captionBtn").onclick = () => words ? closeWords() : openWords();
+async function listen(mine) {
+  const language = mine.language, still = () => words === mine && mine.language === language;
+  Object.assign(mine, { said: null, lines: [], part: 0, touched: false });
+  drawWords();
+  try {
+    for (;;) {
+      const r = await call("api/captions", { path: mine.path, language });
+      if (!still()) return;
+      if (r.state === "done") { mine.said = r; mine.lines = r.lines.map(x => ({ ...x, heard: wordsOf(x.text) })); mine.language = r.language || language; break; }
+      if (r.state !== "working") { mine.said = { why: r.why || "Stopped." }; break; }
+      mine.part = r.part;
+      const bar = $("request").querySelector("progress");
+      if (bar) bar.value = r.part;
+      await pause(500);
+    }
+  } catch (e) { if (!still()) return; mine.said = { why: e.message }; }
+  drawWords(); firstTime("captions");
+}
+const captionAt = t => words?.lines.find(x => x.text.trim() && t >= x.start - 0.01 && t < x.end);
+/* On the picture, the way the saved video will have it. */
+function showCaption() {
+  const x = captionAt(v.currentTime), pic = $("picB");
+  paintCaption($("caption"), x, v.currentTime, words?.style, pic.clientWidth, pic.clientHeight, { still: v.paused });
+}
+new ResizeObserver(showCaption).observe($("picB"));
+function hear(x) { words.until = x.end; seek(x.start + 0.01); v.play().catch(() => {}); }
+function drawCaptions() {
+  const lane = $("lane"), d = length();
+  lane.style.height = $("labC").style.height = "32px";
+  lane.replaceChildren(...(d ? words.lines : []).filter(x => x.text.trim()).map(x => {
+    const b = el("button", { className: "chg", textContent: x.text, title: x.text, dir: "auto", onclick: () => { v.pause(); seek(x.start + 0.01); const row = $("story").querySelector(`[data-line="${words.lines.indexOf(x)}"]`); row?.scrollIntoView({ block: "nearest" }); } });
+    b.dataset.a = x.start; b.dataset.b = x.end;
+    b.style.left = share(x.start) + "%"; b.style.width = `max(3px, calc(${share(x.end) - share(x.start)}% - 2px))`; b.style.top = "3px";
+    return b;
+  }));
+  if (!words.lines.length) lane.append(el("span", { textContent: words.said || info.history?.captioned ? "" : "Listening…" }));
+}
+/* One line to read and correct. Typing doesn't draw the page again, so the cursor stays where it is. */
+function wordLine(x, i) {
+  const parts = x.text.split(/(\s+)/), box = el("div", { className: "say", contentEditable: "plaintext-only", dir: "auto", role: "textbox", ariaLabel: `Words at ${short(x.start)}`, spellcheck: true },
+    ...parts.map((t, k) => k % 2 === 0 && x.unsure.includes(k / 2) ? el("mark", { textContent: t }) : t));
+  const row = el("div", { className: "said" }, el("time", { textContent: short(x.start) }), box);
+  if (x.mine) box.dataset.empty = "Type the missing words";
+  row.dataset.line = i; row.dataset.a = x.start; row.dataset.b = x.end;
+  box.onfocus = () => hear(x);
+  box.oninput = () => { x.text = box.textContent.replace(/\s+/g, " ").trim(); retime(x); x.unsure = []; x.fixed = words.touched = true; if (x.mine) { x.end = lasts(x); x.times = null; row.dataset.b = x.end; } showCaption(); };
+  box.onblur = () => { if (x.mine && !x.text && words) { words.lines = words.lines.filter(y => y !== x); setTimeout(() => words && drawWords()); return; } if (!x.fixed) return; x.fixed = false; box.replaceChildren(x.text); if (words) { renderStrip(); renderTray(); } };
+  box.onkeydown = e => {
+    if (e.key === "Enter") { e.preventDefault(); const next = $("story").querySelector(`[data-line="${i + 1}"] .say`); if (next) next.focus(); else box.blur(); }
+    if (e.key === "Escape") { e.stopPropagation(); box.blur(); v.pause(); }
+  };
+  return row;
+}
+/* A line that the speech tool missed stays as long as it takes to read, and not into the next one. */
+const lasts = x => Math.min(x.start + Math.max(1.5, Math.min(7, x.text.length / 14)), length(), ...words.lines.filter(y => y.start > x.start).map(y => y.start));
+function addLine() {
+  v.pause();
+  const t = Math.round(v.currentTime * 100) / 100, in_ = words.lines.find(y => y.text.trim() && t >= y.start && t < y.end - 0.1);
+  if (in_) return status(`There are words at ${short(t)} already. Stop the video where the missing words begin.`);
+  const x = { start: Math.max(t, ...words.lines.filter(y => y.start < t && y.text.trim()).map(y => y.end)), end: 0, text: "", unsure: [], mine: true };
+  x.end = lasts(x);
+  if (x.end - x.start < 0.3) return status("There is no room for a line here. Type the words into the next line.");
+  words.lines = [...words.lines, x].sort((p, q) => p.start - q.start);
+  drawWords();
+  const box = $("story").querySelector(`[data-line="${words.lines.indexOf(x)}"] .say`);
+  box.scrollIntoView({ block: "center" }); box.focus();
+}
+/* ---------- caption styles: what is drawn here is what styles.py writes into the video. A change in one needs the same in the other ---------- */
+let looks = null;      // the table from styles.py: { styles, fonts, moves, sizes, places, row, tall, linger, last }
+async function getLooks() {
+  if (looks) return;
+  const t = await call("api/captions/styles");
+  for (const [id, f] of Object.entries(t.fonts)) document.fonts.add(new FontFace(f.family, `url(/fonts/${id}.ttf)`, { ascentOverride: f.up * 100 + "%", descentOverride: f.down * 100 + "%", lineGapOverride: "0%" }));
+  looks = t;
+}
+const fresh = base => { const { font, color, accent, move } = looks.styles[base]; return { base, font, color, accent, move, size: "medium", place: "bottom" }; };
+const isArabic = () => words.lines.some(x => /[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]/.test(x.text));
+/* The font that has the letters of these words. */
+const boxed = style => !!looks.styles[style.base].band || looks.styles[style.base].words === "box";
+function fontFor(style, arabic = isArabic()) {
+  const id = looks.fonts[style.font].arabic === arabic ? style.font : looks.fonts[style.font].other;
+  return boxed(style) && looks.fonts[id].boxed || id;
+}
+const isLight = c => 0.3 * parseInt(c.slice(1, 3), 16) + 0.59 * parseInt(c.slice(3, 5), 16) + 0.11 * parseInt(c.slice(5), 16) > 140;
+const wordsOf = text => text.split(/\s+/).filter(Boolean);
+/* Times for words that have none: a longer word takes longer. */
+function spreadWords(list, start, end) {
+  const size = list.reduce((n, w) => n + w.length + 1, 0);
+  let at = start;
+  return list.map(w => { const from = at; at += (end - start) * (w.length + 1) / size; return [from, at]; });
+}
+const timesOf = x => { const list = wordsOf(x.text); return x.times?.length === list.length ? x.times : spreadWords(list, x.start, x.end); };
+/* After a correction: words that stayed keep their time, and the new ones share what is between them. */
+function retime(x) {
+  if (!x.times) return;
+  x.first ||= { list: x.heard || [], times: x.times };
+  const { list, times } = x.first, now = wordsOf(x.text), n = list.length, m = now.length;
+  if (!m || m === n || !n) { if (m === n) x.times = times; return; }
+  let p = 0, q = 0;
+  while (p < Math.min(n, m) && list[p] === now[p]) p++;
+  while (q < Math.min(n, m) - p && list[n - 1 - q] === now[m - 1 - q]) q++;
+  const from = () => p ? times[p - 1][1] : x.start, to = () => q ? times[n - q][0] : x.end;
+  while ((p || q) && m - p - q > 0 && to() - from() < 0.1 * (m - p - q)) { if (p) p--; if (q) q--; }
+  x.times = [...times.slice(0, p), ...(m - p - q > 0 ? spreadWords(now.slice(p, m - q), from(), to()) : []), ...times.slice(n - q)];
+}
+const ruler = document.createElement("canvas").getContext("2d");
+const asSaid = (style, list) => looks.styles[style.base].caps ? list.map(w => w.toLocaleUpperCase(words.language === "tr" ? "tr" : "en")) : list;
+/* The size of the letters, of a picture this large. A very long word is written smaller. */
+function letterSize(list, style, w, h, arabic) {
+  const s = looks.styles[style.base], f = looks.fonts[fontFor(style, arabic)], em = Math.min(w, h) * s.em * f.grow * looks.sizes[style.size] * (w > h ? 1 : looks.tall);
+  return Math.min(em, looks.row * w / (f.wide * (s.caps ? 1.25 : 1)) / Math.max(1, ...list.map(x => [...x].length)));
+}
+/* How many words go on each row: as few rows as possible, about equally long. */
+function rowsOf(x, style, w, h) {
+  const list = wordsOf(x.text), said = asSaid(style, list);
+  ruler.font = `100px "${looks.fonts[fontFor(style)].family}"`;
+  const most = looks.row * w / letterSize(list, style, w, h) * 100, wide = said.map(t => ruler.measureText(t).width), space = ruler.measureText(" ").width;
+  const fill = most => { const out = [0]; let at = 0; for (const n of wide) { if (out.at(-1) && at + space + n > most) { out.push(0); at = 0; } at += (out.at(-1) ? space : 0) + n; out[out.length - 1]++; } return out; };
+  const rows = fill(most).length;
+  let low = Math.max(...wide) - 1, high = most;
+  for (let i = 0; i < 14; i++) { const half = (low + high) / 2; if (fill(half).length <= rows) high = half; else low = half; }
+  return fill(high);
+}
+/* One caption at one moment. box fills the picture. how: { still: no coming in, em, rows, arabic } */
+function paintCaption(box, x, t, style, w, h, how = {}) {
+  box.hidden = !x;
+  if (!x) return;
+  const s = looks.styles[style.base], arabic = how.arabic ?? isArabic(), id = fontFor(style, arabic), f = looks.fonts[id], list = wordsOf(x.text), times = timesOf(x), em = how.em || letterSize(list, style, w, h, arabic), high = em * (f.up + f.down);
+  const last = times.length - 1, until = i => i < last ? times[i + 1][0] : x.end;
+  let a = x.start, b = x.end, one = -1;
+  if (s.words === "one") {
+    one = times.findIndex((y, i) => t >= y[0] - 0.011 && t < Math.min(until(i), y[1] + looks.linger));
+    if (one < 0) return void (box.hidden = true);
+    a = times[one][0]; b = Math.min(until(one), times[one][1] + looks.linger);
+  }
+  const key = [x.text, JSON.stringify(style), id, w, h, em, one, document.fonts.check(`20px "${f.family}"`)].join("\n"), edge = isLight(style.color) ? "#000" : "#fff";
+  if (box.dataset.key !== key) {      // the words are only built again when they change, not for every picture
+    box.dataset.key = key;
+    const said = asSaid(style, list).map((textContent, i) => el("span", { className: "w" }, el("b", { textContent }), s.words === "box" ? el("i") : "")), rows = [];
+    let at = 0;
+    for (const n of one >= 0 ? [1] : how.rows || rowsOf(x, style, w, h)) { rows.push(el("div", { dir: "auto" }, el("span", {}, ...said.slice(one >= 0 ? one : at, (one >= 0 ? one : at) + n).flatMap((y, i) => i ? [" ", y] : [y]), s.band ? el("i") : ""))); at += n; }
+    const all = el("div", { className: "cap" }, ...rows);
+    Object.assign(all.style, { font: `${em}px/${high}px "${f.family}", sans-serif`, color: style.color, textShadow: s.band || s.outline ? "none" : `${em * 0.05}px ${em * 0.05}px 0 ${edge}`, webkitTextStroke: s.outline ? `${em * 0.22}px ${edge}` : "", transformOrigin: style.place === "middle" ? "center" : style.place });
+    all.style.setProperty("--pad", em * (s.band ? -0.18 : -0.15) + "px");
+    all.style.setProperty("--back", s.band ? (edge === "#000" ? "#101010b7" : "#f4f4f4b7") : style.accent);
+    box.replaceChildren(all);
+    const side = h * (w > h ? 0.07 : 0.16);
+    Object.assign(box.style, { alignItems: { bottom: "flex-end", middle: "center", top: "flex-start" }[style.place], padding: how.em ? 0 : `${side}px 0` });
+  }
+  const all = box.firstChild, now = t - a, left = b - t;
+  let seen = 1, move = "";
+  if (!how.still) {
+    if (style.move === "fade") seen = Math.min(1, now / 0.14, left / 0.1);
+    if (style.move === "pop") { seen = Math.min(1, now / 0.05); move = `scale(${now < 0.09 ? 0.7 + 4 * Math.max(0, now) : now < 0.16 ? 1.06 - (now - 0.09) / 0.07 * 0.06 : 1})`; }
+    if (style.move === "slide") { seen = Math.min(1, now / 0.11, left / 0.08); move = `translateY(${(style.place === "top" ? -1 : 1) * high / 2 * (1 - Math.min(1, Math.max(0, now) / 0.13))}px)`; }
+  }
+  all.style.opacity = Math.max(0, seen); all.style.transform = move;
+  if (s.words === "line" || one >= 0) return;
+  [...all.querySelectorAll(".w")].forEach((y, i) => {
+    const on = t >= times[i][0] - 0.001 && t < until(i);
+    if (s.words === "build") y.style.opacity = t < times[i][0] ? 0 : how.still ? 1 : Math.min(1, (t - times[i][0]) / 0.07);
+    else if (s.words === "color") y.style.color = on ? style.accent : "";
+    else { y.style.color = on ? (isLight(style.accent) ? "#111" : "#fff") : ""; y.lastChild.hidden = !on; }
+  });
+}
+/* The caption on screen, or the nearest one, played once to show the style. */
+function showStyle() {
+  const t = v.currentTime, some = words.lines.filter(x => x.text.trim()), far = x => t < x.start ? x.start - t : Math.max(0, t - x.end), x = captionAt(t) || some.sort((p, q) => far(p) - far(q))[0];
+  if (x) hear(x);
+}
+const pressed = (b, on) => { b.setAttribute("aria-pressed", on); return b; };
+/* Change the style, draw the same panel again, and keep the place in it. */
+function setStyle(change, play = true) {
+  words.style = { ...words.style, ...change }; words.chosen[words.style.base] = words.style;
+  const box = $("story"), top = box.scrollTop, label = document.activeElement?.ariaLabel;
+  renderStory(); box.scrollTop = top;
+  if (label) [...box.querySelectorAll("[aria-label]")].find(x => x.ariaLabel === label)?.focus({ preventScroll: true });
+  if (play) showStyle(); else showCaption();
+}
+function styleTiles() {
+  const arabic = isArabic(), sample = { text: arabic ? "قل كل كلمة" : "Say every word", start: 0, end: 2.4, times: [[0, 0.6], [0.6, 1.2], [1.2, 1.8]] }, drawn = [];
+  const tiles = Object.entries(looks.styles).map(([base, s]) => {
+    const on = words.style.base === base, style = { ...(on ? words.style : words.chosen[base] || fresh(base)), place: "middle" }, pic = el("span", { className: "capbox" }), f = looks.fonts[fontFor(style, arabic)];
+    drawn.push(t => paintCaption(pic, sample, t, style, 160, 66, { em: (base === "one" ? 30 : 15) * f.grow * (arabic && base !== "one" ? 1.15 : 1), rows: [3], arabic, still: t === 0.7 }));
+    return pressed(el("button", { className: "tile", ariaLabel: s.label, onclick: () => setStyle({ ...(words.chosen[base] || fresh(base)), size: words.style.size, place: words.style.place }) }, el("span", { className: "pv" }, pic), s.label), on);
+  });
+  const grid = el("div", { className: "tiles" }, ...tiles), calm = matchMedia("(prefers-reduced-motion: reduce)").matches, began = performance.now();
+  const draw = now => { for (const d of drawn) d(calm ? 0.7 : ((now - began) / 1000 + 0.7) % 2.6); if (!calm && grid.isConnected) requestAnimationFrame(draw); };
+  setTimeout(() => draw(performance.now()));
+  return [grid, el("button", { className: "line restyle", onclick: () => { words.detail = true; words.chosen[words.style.base] = words.style; renderStory(); $("story").scrollTop = 0; } }, "Change this style", el("span", { textContent: "›", ariaHidden: "true" })),
+    el("p", { className: "meta", textContent: "Font, colors, movement, size and place. Your style is remembered for the next video." })];
+}
+const COLORS = { White: "#ffffff", Black: "#111111", Yellow: "#ffd84d", Green: "#a9d46f", Blue: "#6cc6ff", Coral: "#ff8f78" };
+function styleDetail() {
+  const style = words.style, s = looks.styles[style.base], font = fontFor(style);
+  const part = (name, ...x) => el("div", { className: "opt", role: "group", ariaLabel: name }, el("h3", { textContent: name }), ...x);
+  const pick = (name, what, labels) => part(name, el("div", { className: "seg" }, ...Object.entries(labels).map(([id, label]) => pressed(el("button", { textContent: label, ariaLabel: `${name}: ${label}`, onclick: () => setStyle({ [what]: id }, what === "move") }), style[what] === id))));
+  const colors = (name, what) => {
+    const own = !Object.values(COLORS).includes(style[what]), any = el("input", { type: "color", value: style[what], ariaLabel: `${name}: another color`, title: "Another color", oninput: () => { words.style = { ...words.style, [what]: any.value }; showCaption(); }, onchange: () => setStyle({ [what]: any.value }, false) });
+    return part(name, el("div", { className: "colors" }, ...Object.entries(COLORS).map(([label, c]) => { const b = pressed(el("button", { title: label, ariaLabel: `${name}: ${label}`, onclick: () => setStyle({ [what]: c }, false) }), style[what] === c); b.style.background = c; return b; }), el("label", { className: own ? "any own" : "any" }, any, own ? "" : "+")));
+  };
+  const fonts = el("div", { className: "fonts" }, ...Object.entries(looks.fonts).filter(([, f]) => f.arabic === looks.fonts[font].arabic && !(f.boxed && boxed(style))).map(([id, f]) => {
+    const b = pressed(el("button", { textContent: f.label, ariaLabel: `Font: ${f.label}`, onclick: () => setStyle({ font: id }, false) }), id === font);
+    b.style.font = `${16 * f.grow}px/1.2 "${f.family}"`;
+    return b;
+  }));
+  return [el("button", { className: "back", textContent: "‹ All styles", onclick: () => { words.detail = false; renderStory(); } }), part("Font", fonts), colors("Letters", "color"),
+    s.words === "color" || s.words === "box" ? colors(s.words === "box" ? "Box behind the spoken word" : "The word being spoken", "accent") : null,
+    pick("How captions come in", "move", { none: "At once", fade: "Fade", pop: "Pop", slide: "Slide" }), pick("Size", "size", { small: "Small", medium: "Medium", large: "Large" }), pick("Place", "place", { bottom: "Bottom", middle: "Middle", top: "Top" })].filter(Boolean);
+}
+function wordsStory() {
+  const on = info.history?.captioned, title = t => el("h2", { textContent: t }), text = t => el("p", { className: "meta", role: "status", textContent: t }), free = el("span", { className: "free", textContent: "Free, on this computer" }), s = words.said;
+  if (words.adding) return [title("Adding the captions"), text("Cutwillow is writing the video with captions. A long video takes a while; you can keep working."), free];
+  if (on && !on.exact) return [title("Automatic captions"), text(`This video already has the captions from V${on.number}. New ones would cover them. To change the words or the style, open V${on.number}. Silences that were cut after it have to be cut again.`)];
+  const pick = el("select", { id: "spoken", onchange: () => {
+    if (words.touched && !confirm("Write the words down again? Your corrections will be replaced.")) { pick.value = words.language; return; }
+    if (!s) act("api/captions/quit", { language: words.language }).catch(() => {});
+    words.language = pick.value; listen(words);
+  } }, el("option", { value: "auto", textContent: "Find out by itself" }), ...Object.entries(LANGUAGES).map(([value, textContent]) => el("option", { value, textContent })));
+  pick.value = words.language;
+  const spoken = el("label", { className: "spoken" }, "Spoken language", pick), slow = words.better?.have && words.language !== "en" && words.language !== "es";
+  if (!s) return [title("Writing down the words"), text(slow ? "With the better words, 10 minutes of video can take 5 to 7 minutes or more. You can keep working." : "10 minutes of video takes about 1 to 2 minutes, or longer on an older computer. You can keep working."), free, spoken];
+  if (s.why) return [title("Automatic captions"), text(s.why), spoken, betterCard()].filter(Boolean);
+  const tabs = el("div", { className: "seg tabs", role: "group", ariaLabel: "Words or style" }, ...[["words", "Words"], ["style", "Style"]].map(([id, textContent]) => pressed(el("button", { textContent, onclick: () => { words.tab = id; words.detail = false; v.pause(); renderStory(); $("story").scrollTop = 0; } }), words.tab === id)));
+  const top = [title(words.under ? "Correct the captions" : "Automatic captions"), tabs];
+  if (words.tab === "style") return [...top, ...(words.detail ? styleDetail() : styleTiles())];
+  const hint = el("p", { className: "meta" }, words.under ? "" : "Cutwillow wrote these words from the voice. ", "Click a line to hear it and fix it. ");
+  if (words.lines.some(x => x.unsure.length)) hint.append("It isn't sure about the ", el("mark", { textContent: "yellow words" }), ", but others can be wrong too, so read every line. ");
+  else hint.append("Read every line before you save. ");
+  hint.append("Empty a line to leave it out.");
+  const missing = el("div", { className: "missing" }, line("Add a missing line", addLine), el("small", { textContent: "Stop the video where the missing words begin." }));
+  return [...top, hint, ...words.lines.map(wordLine), missing, words.under ? null : spoken, words.under ? null : betterCard()].filter(Boolean);
+}
+/* The download for better words. Nothing is fetched before the button is pressed. */
+function betterCard() {
+  const d = words.better, name = LANGUAGES[words.language];
+  if (!d || d.have || !improves(words.language) || words.language === "auto") return null;
+  const mb = Math.round(d.size / 1e6), card = (title, small, ...more) => el("div", { className: "rule", id: "better" }, el("div", {}, el("b", { textContent: title }), el("small", { textContent: small }), ...more));
+  if (d.stage === "downloading") return card("Getting better words", "You can keep working.", el("div", { className: "bar" }, el("i")), el("div", { className: "acts" }, line("Cancel", async () => { words.better = await call("api/captions/better", {}, { stop: true }); drawWords(); })));
+  return card(`Better words in ${name}`, (d.why ? d.why + " " : "") + `A free download of ${mb} MB, once. In our tests it got more words right in ${name}, but it is slower: 10 minutes of video can take 5 to 7 minutes or more. Your video stays on this computer.`,
+    el("div", { className: "acts" }, line(d.why ? "Try again" : `Download (${mb} MB)`, async () => {
+      const mine = words;
+      try { mine.better = await call("api/captions/better", {}, { start: true }); } catch (e) { return status(e.message); }
+      if (words === mine) followBetter(mine);
+    })));
+}
+async function followBetter(mine) {
+  if (mine.getting) return;
+  mine.getting = true;
+  try {
+    while (words === mine && mine.better.stage === "downloading") {
+      if (!$("better")?.querySelector(".bar")) drawWords();
+      const i = $("better")?.querySelector(".bar i");
+      if (i) i.style.width = mine.better.got / mine.better.size * 100 + "%";
+      await pause(500);
+      mine.better = await call("api/captions/better");
+    }
+  } catch (e) { status(e.message); }
+  mine.getting = false;
+  if (words !== mine || mine.adding) return;
+  if (!mine.better.have || mine.under || !improves(mine.language)) return drawWords();
+  if (mine.touched && !confirm("The better words are ready. Write the words down again? Your corrections will be replaced.")) return drawWords();
+  listen(mine);
+}
+function wordsTray() {
+  const x = ver(info.history?.current), last = all().at(-1), on = info.history?.captioned, close = el("button", { textContent: "Cancel", onclick: closeWords }), some = words.lines.some(y => y.text.trim());
+  const gold = (text, onclick, off = false) => el("button", { className: "gold wide", textContent: text, onclick, disabled: off }), bar = () => el("progress", { max: 1, value: words.part, ariaLabel: "How much is done" });
+  if (words.adding) return [el("p", { textContent: "The video you have stays exactly as it is." }), bar(), el("div", { className: "acts" }, line("Stop", () => act("api/captions/stop", {}).catch(e => status(e.message))))];
+  if (on && !on.exact) { close.textContent = "Close"; return [gold(`Open V${on.number}`, async () => { await watch(ver(on.number)); if (info.history?.captioned?.exact && !old) openWords(); }), el("div", { className: "acts" }, close)]; }
+  if (!words.said) return [bar(), el("div", { className: "acts" }, close)];
+  if (words.said.why) { close.textContent = "Close"; return [el("div", { className: "acts" }, close)]; }
+  const acts = el("div", { className: "acts" }, line("Save as a subtitle file", saveSubtitles, { disabled: !some, title: "For YouTube and other programs. It goes next to your video." }), close);
+  const add = number => gold(`${words.under ? "Save the corrections" : "Add captions and save"} as V${number}`, addCaptions, !some);
+  if (!x) {      // the video as it is now is kept first, by itself
+    const into = follows(words.into, key => { words.into = key; renderTray(); });
+    const first = (last?.number || info.histories.find(h => h.key === words.into)?.latest || 0) + 1;
+    return [into, el("p", { textContent: first === 1 && isNew() ? "Your original is kept first, so you can always go back." : `This video is kept as V${first} first, so you can always go back.` }), add(first + 1), acts].filter(Boolean);
+  }
+  return [el("p", { textContent: staying(x, last, "The captions go on") }), add(last.number + 1), acts];
+}
+const plain = () => words.lines.filter(x => x.text.trim()).map(x => ({ start: x.start, end: x.end, text: x.text, times: timesOf(x), rows: rowsOf(x, words.style, v.videoWidth, v.videoHeight) }));
+async function saveSubtitles() {
+  try { const r = await act("api/captions/file", { lines: plain() }); status(`Saved next to your video as ${r.name}`); } catch (e) { status(e.message); }
+}
+async function addCaptions() {
+  const mine = words;
+  await document.fonts.load(`20px "${looks.fonts[fontFor(mine.style)].family}"`).catch(() => {});      // the rows are measured with it
+  const lines = plain();
+  v.pause(); mine.adding = true; mine.part = 0; drawWords();
+  try { await call("api/captions/add", { path: mine.path }, { lines, style: mine.style, language: mine.language, into: mine.into || null }); }
+  catch (e) { mine.adding = false; status(e.message); return words === mine && drawWords(); }
+  followWords(mine);
+}
+async function followWords(mine) {
+  if (!mine.adding) { mine.adding = true; drawWords(); }
+  const r = await finished("api/captions/add", mine.path, part => { mine.part = part; const bar = words === mine && $("request").querySelector("progress"); if (bar) bar.value = part; });
+  const here = words === mine;
+  mine.adding = false;
+  if (r.state === "done") { looks.last = { ...mine.style }; drafts.delete(mine.id); if (here) await openMade(r.video); return; }
+  status(r.state === "stopped" ? "Stopped. No captions were added." : r.why || "The captions couldn't be added. Nothing was changed.");
+  if (!here) return;
+  info = await call("api/open", { path: mine.path, refresh: 1 }).catch(() => info);
+  if (words !== mine) return;
+  render(); if (!mine.said) listen(mine);
+}
+
+/* ---------- rules: written once, sent with every request, and checked in every version ---------- */
+let ruling = null;      // while the panel is open: { add: null or "logo", box, busy, ending, length, text, into }
+/* The rules that hold now: none while they are switched off. */
+const holding = () => info.history?.paused ? [] : info.history?.rules || [];
+const heldTo = new Map(), ruleId = y => info.folder + "\n" + info.history.key + "\n" + y.number + "\n" + holding().map(r => [r.id, r.version]).join();
+const ruleAnswer = y => heldTo.get(ruleId(y));
+/* The answers, with "It's fine here" from what is saved now. */
+const answers = y => (ruleAnswer(y)?.rules || []).map(r => ({ ...r, fine: !!info.history.fine?.[y.number]?.includes(r.id) }));
+/* Beside a version in the tree, once it was checked. */
+const broke = y => { const n = y ? answers(y).filter(r => r.state === "broken" && !r.fine).length : 0; return n ? el("span", { className: "badge broke", textContent: `${count(n, "rule")} broken` }) : null; };
+const brokenRules = () => !cmp && me() ? answers(me()).filter(r => r.state === "broken" && !r.fine) : [];
+const checkable = r => r.kind !== "tell";
+const typing = () => document.activeElement?.tagName === "INPUT" && $("story").contains(document.activeElement);      // what someone is writing stays
+let askingRules = false;
+async function askRules() {
+  if (askingRules) return;
+  askingRules = true;
+  try {
+    for (;;) {
+      const y = info?.history && !cmp && me();
+      if (!y || !holding().some(r => checkable(r) && r.version <= y.number)) break;
+      const id = ruleId(y), was = heldTo.get(id)?.state;
+      if (was && was !== "working") break;
+      const c = await call("api/rules/check", { path: info.path, key: info.history.key, n: y.number });
+      heldTo.set(id, c);
+      if (c.state !== was) { renderTop(); renderTree(); renderStrip(); if (!typing()) renderStory(); renderTray(); showPlaces(); }
+      if (c.state === "working") await new Promise(r => setTimeout(r, 600));
+    }
+  } catch { /* asked again the next time something is drawn */ }
+  askingRules = false;
+}
+async function ruleAct(what, body) {
+  try { info = await act("api/rule/" + what, { key: info.history.key, ...body }); if (old) old = ver(old.number); return true; }
+  catch (e) { status(e.message); return false; }
+}
+function ruleCard(kind, sign, title, small, ...more) {
+  return el("div", { className: "rule " + kind }, el("span", { className: "sign" + (sign === "–" ? " none" : ""), textContent: sign, ariaHidden: "true" }), el("div", {}, el("b", { textContent: title }), small ? el("small", { textContent: small }) : null, ...more));
+}
+/* In a version's story: how it did. */
+function ruleAnswers(x) {
+  const mine = holding().filter(r => checkable(r) && r.version <= x.number), c = ruleAnswer(x), head = text => el("h3", { textContent: text });
+  if (info.history.rulesDamaged) return [head("Your rules"), el("p", { className: "error", textContent: info.history.rulesDamaged })];
+  if (!mine.length) return [];
+  if (!c || c.state === "working") return [head("Your rules"), el("p", { className: "meta", role: "status", textContent: "Checking your rules in this version. A long video takes a few minutes." })];
+  if (c.state === "failed") return [head("Your rules"), el("p", { className: "meta", textContent: c.why })];
+  const list = answers(x), bad = list.filter(r => r.state === "broken" && !r.fine).length, order = r => r.state === "broken" && !r.fine ? 0 : 1;
+  return [head(bad ? `Your rules: ${bad} of ${list.length} broken` : "Your rules: no problem found"), ...list.sort((p, q) => order(p) - order(q)).map(r => {
+    if (r.state === "failed") return ruleCard("", "–", r.title, r.small);
+    if (r.state === "kept") return ruleCard("", "✓", r.title, r.small);
+    if (r.fine) return ruleCard("", "✓", r.title, "You said it's fine here.", el("div", { className: "acts" }, line("Undo", async () => { if (await ruleAct("fine", { id: r.id, number: x.number, on: false })) render(); })));
+    return ruleCard("broken", "!", r.title, r.small, el("div", { className: "acts" },
+      line("Show me", () => r.kind === "ending" && r.version !== x.number ? lookAt(x, r.version, r.places[0].start) : go(Math.min(r.places[0].start, Math.max(0, length() - 0.1)))),
+      line("It's fine here", async () => { if (await ruleAct("fine", { id: r.id, number: x.number })) render(); }, { title: "Only for this version" }),
+      r.kind === "ending" ? line("Keep this new ending", async () => { if (await ruleAct("ending", { id: r.id, number: x.number })) { render(); status(`From now on, your ending stays as it is in V${x.number}.`); } }) : null));
+  })];
+}
+function lookAt(x, before, at) {
+  cancelNote(); v.pause(); sel = null; flipped = false; old = null; cmp = { a: before, b: x.number };
+  render(); load(at + 0.02);
+  if (v.readyState) seek(at + 0.02);
+}
+/* On the strip, and on the picture itself. */
+function drawRules() {
+  const d = length(), list = quiet || words || ruling ? [] : brokenRules().flatMap(r => r.places.map(p => ({ ...p, r })));
+  $("laneR").hidden = $("labR").hidden = !list.length || !d;
+  $("laneR").replaceChildren(...(d ? list : []).map(({ start, end, r }) => {
+    const b = el("button", { className: "brk", textContent: { logo: "Logo not seen", ending: "Ending changed", length: "Too long" }[r.kind], title: `${r.title}, ${fmt(start)} to ${fmt(end)}`, onclick: () => go(start) });
+    b.style.left = `min(${share(start)}%, calc(100% - 12px))`; b.style.width = `max(12px, ${share(end) - share(start)}%)`;
+    return b;
+  }));
+}
+function showPlaces() {
+  const list = !info?.history || cmp || quiet || words || pendingAt !== null || ruling?.add ? []
+    : ruling ? holding().filter(r => r.kind === "logo").map(r => ({ r, text: "Always here" }))
+    : brokenRules().filter(r => r.kind === "logo" && r.places.some(p => v.currentTime >= p.start - 0.02 && v.currentTime < p.end)).map(r => ({ r: info.history.rules.find(y => y.id === r.id), bad: true, text: "Your logo should be here" })).filter(y => y.r);
+  const key = JSON.stringify(list.map(y => [y.r.id, y.text]));
+  if ($("places").dataset.now === key) return;
+  $("places").dataset.now = key;
+  $("places").replaceChildren(...list.map(({ r, bad, text }) => {
+    const [x, y, w, h] = r.box, b = el("div", { className: "place" + (bad ? " broken" : "") + (y < 0.12 ? " low" : "") + (x + w / 2 > 0.5 ? " right" : "") }, el("span", { textContent: text }));
+    Object.assign(b.style, { left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: h * 100 + "%" });
+    return b;
+  }));
+}
+
+async function openRules() {
+  if (ruling) return closeRules();
+  if (pendingAt !== null && ($("noteText").value.trim() || shapes.length)) return status("Save or cancel your note first.");
+  if (cmp) await watch(me());
+  cancelNote(); v.pause(); sel = null;
+  ruling = { add: null, ending: 3, length: info.history?.rules?.find(r => r.kind === "length")?.seconds || 30, text: "", into: "" };
+  render(); firstTime("rules");
+}
+function closeRules() { setTool(null); ruling = null; render(); }
+$("rulesBtn").onclick = openRules;
+const RULE_ICONS = { logo: "M3 7V4a1 1 0 0 1 1-1h3M13 3h3a1 1 0 0 1 1 1v3M17 13v3a1 1 0 0 1-1 1h-3M7 17H4a1 1 0 0 1-1-1v-3M10 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z", ending: "M4.5 4v12l8-6zM15.5 4v12", length: "M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM10 6v4l2.8 1.8" };
+/* One thing that must stay, with a switch. r: the rule when it is on. */
+function ruleSwitch(kind, name, small, r, turn) {
+  const a = r && me() && answers(me()).find(y => y.id === r.id), broken = a?.state === "broken" && !a.fine;
+  const said = !r ? null : broken ? el("small", { className: "bad", textContent: `Broken in V${me().number}` }) : a?.state === "kept" ? el("small", { className: "good", textContent: `No problem seen in V${me().number}` }) : el("small", { className: "good", textContent: "On. Checked in every new version" });
+  const b = el("button", { className: "switch", role: "switch", ariaLabel: name, disabled: !!ruling.busy, onclick: () => turn(!r) }), icon = svg("svg", { viewBox: "0 0 20 20", "aria-hidden": "true" });
+  b.setAttribute("aria-checked", !!r); b.dataset.kind = kind;
+  icon.append(svg("path", { d: RULE_ICONS[kind] }));
+  return el("div", { className: "must" }, icon, el("div", {}, el("b", { textContent: name }), el("small", {}, ...small), said), b);
+}
+function rulesStory() {
+  const list = info.history?.rules || [], title = t => el("h2", { textContent: t }), text = t => el("p", { className: "meta", textContent: t }), head = t => el("h3", { textContent: t });
+  if (ruling.add === "logo") return [title("My logo is always there"), text("Stop the video where your logo is easy to see. Then draw a box closely around it, on the picture."),
+    ruling.busy ? el("p", { className: "meta", role: "status", textContent: "Learning what your logo looks like…" }) : null].filter(Boolean);
+  const one = kind => list.find(r => r.kind === kind), logos = list.filter(r => r.kind === "logo"), ending = one("ending"), longest = one("length");
+  const number = (kind, most, label, changed) => { const i = el("input", { type: "number", min: 1, max: most, step: 1, value: ruling[kind], ariaLabel: label, oninput: () => { ruling[kind] = i.value; }, onchange: changed || null }); i.onkeydown = e => { if (e.key === "Enter") i.blur(); }; return i; };
+  const off = r => ruleRemove(r), logo = () => { ruling.add = "logo"; ruling.box = null; v.pause(); setTool("box"); render(); };
+  const own = el("input", { id: "ownRule", type: "text", maxLength: 300, value: ruling.text, placeholder: "Keep the mood calm", ariaLabel: "Your own rule", oninput: () => { ruling.text = own.value; } });
+  const add = async () => { if (own.value.trim() && await ruleAdd("tell", { text: own.value })) { ruling.text = ""; render(); } $("ownRule")?.focus(); };
+  own.onkeydown = e => { if (e.key === "Enter") add(); };
+  const paused = !!info.history?.paused, main = list.length ? el("button", { className: "switch", role: "switch", ariaLabel: "My rules", onclick: async () => { if (await ruleAct("pause", { paused: !paused })) { render(); $("story").querySelector(".all .switch")?.focus(); } } }) : null;
+  main?.setAttribute("aria-checked", !paused);
+  const top = el("div", { className: "all" }, title("My rules"), main ? el("span", { textContent: paused ? "Off" : "On" }) : null, main);
+  const sets = info.ruleSets || [], mine = sets.find(s => s.id === info.history?.set), pick = !list.length && !sets.length ? null : ruleSets(sets, mine, list);
+  if (paused) return [top, pick, el("p", { className: "lead", textContent: "Your rules are off for this video. Nothing is checked, and your assistant doesn't get them. They are all kept for when you switch them on again." }), ...list.map(r => el("div", { className: "rule" }, el("div", {}, el("b", { textContent: r.title }))))].filter(Boolean);
+  return [top, pick, mine ? null : el("p", { className: "lead", textContent: "An edit can break something you care about. Switch on what must stay, and Cutwillow checks it in every new version." }),
+    info.history?.rulesDamaged ? el("p", { className: "error", textContent: info.history.rulesDamaged }) : null,
+    head("What must stay?"),
+    ...(logos.length ? logos : [null]).map(r => ruleSwitch("logo", "My logo is always there", r ? ["In the place it has in V" + r.version] : [mine?.logos ? "The one in this set is for videos of another shape. Draw a box around it here, once" : "Draw a box around it, once"], r, on => on ? logo() : confirm("Switch this off? To switch it on again, you draw the box again.") && off(r))),
+    logos.length ? el("button", { className: "again", textContent: "Watch another logo too", onclick: logo }) : null,
+    ruleSwitch("ending", "My ending stays the same", ending ? [`The last ${count(ending.seconds, "second")}, as in V${ending.version}`] : ["The last ", number("ending", 30, "Seconds at the end"), " seconds"], ending, on => on ? ruleAdd("ending", { seconds: ruling.ending }) : off(ending)),
+    ruleSwitch("length", "Never longer than", [number("length", 86400, "The most seconds", async () => { if (longest) await ruleAdd("length", { seconds: ruling.length }); }), " seconds"], longest, on => on ? ruleAdd("length", { seconds: ruling.length }) : off(longest)),
+    ...(list.some(checkable) ? [] : [head("If Cutwillow sees one broken, it says so"), el("div", { className: "rule example" }, el("span", { className: "sign", textContent: "!", ariaHidden: "true" }), el("div", {}, el("small", { textContent: "Example" }), el("b", { textContent: "Your logo wasn't seen" }), el("small", { textContent: "From 0:04 to 0:06, with a button to look" })))]),
+    head("Write your own rules"), text("Add as many as you need. Your assistant gets them with every request. Cutwillow can't check these, so look for yourself."),
+    ...list.filter(r => !checkable(r)).map(r => el("div", { className: "rule" }, el("div", {}, el("b", { textContent: r.title })), el("button", { className: "x", textContent: "Remove", ariaLabel: `Remove the rule: ${r.title}`, onclick: () => confirm(`Remove the rule “${r.title}”?`) && off(r) }))),
+    el("div", { className: "own" }, own, line("Add", add))].filter(Boolean);
+}
+/* Which set of rules this video uses, and the others to choose from. */
+function ruleSets(sets, mine, list) {
+  const open = ruling.sets, naming = ruling.naming, shut = () => { ruling.sets = false; ruling.naming = null; renderStory(); $("setBtn")?.focus(); };
+  const btn = el("button", { id: "setBtn", disabled: !!ruling.busy, onclick: () => { if (open) return shut(); ruling.sets = true; ruling.naming = null; renderStory(); $("story").querySelector(".sets button")?.focus(); } }, el("span", { textContent: mine ? mine.name : list.length ? "This video only" : "Choose a set" }), el("span", { textContent: "▾", ariaHidden: "true" }));
+  btn.setAttribute("aria-expanded", !!open);
+  const go = async run => { if (ruling.busy) return; ruling.busy = true; let ok = false; try { ok = await run(); } catch (e) { status(e.message); } if (!ruling) return; ruling.busy = false; if (ok) { ruling.sets = false; ruling.naming = null; ruling.length = info.history.rules.find(r => r.kind === "length")?.seconds || 30; } render(); if (ok) $("setBtn")?.focus(); };
+  const replaces = !mine && list.length > 0;
+  const item = (name, small, on, run) => { const b = el("button", { onclick: run }, el("b", { textContent: (on ? "✓ " : "") + name }), small ? el("small", { textContent: small }) : ""); if (on) b.setAttribute("aria-current", "true"); return b; };
+  let more = null;
+  if (naming) {
+    const name = el("input", { id: "setName", type: "text", maxLength: 40, value: naming.name, placeholder: "Short videos", ariaLabel: "Name of the set", oninput: () => { naming.name = name.value; } });
+    const copy = el("input", { type: "checkbox", checked: naming.copy, onchange: () => { naming.copy = copy.checked; } });
+    const save = () => {
+      if (!name.value.trim()) return name.focus();
+      if (naming.id) return go(() => ruleAct("set/rename", { id: naming.id, name: name.value }));
+      if (replaces && !naming.copy && !confirm("The rules on this video aren't in a set. Start without them?")) return;
+      go(async () => { await keptFirst(); return ruleAct("set/new", { name: name.value, copy: naming.copy }); });
+    };
+    name.onkeydown = e => { if (e.key === "Enter") save(); };
+    more = el("div", { className: "sets naming" }, el("b", { textContent: naming.id ? "Rename this set" : "New set of rules" }), name, naming.id || !list.length ? "" : el("label", {}, copy, "Start with the rules I have now"), el("div", { className: "acts" }, line(naming.id ? "Rename" : "Make the set", save), line("Cancel", shut)));
+  } else if (open) more = el("div", { className: "sets" },
+    ...sets.map(s => item(s.name, s.small, s === mine, () => s === mine && !confirm(`Use “${s.name}” as it is now? It takes the place of the rules on this video.`) || replaces && !confirm(`The rules on this video aren't in a set. Replace them with “${s.name}”?`) ? 0 : go(async () => { await keptFirst(); return ruleAct("set/use", { id: s.id, number: me().number }); }))),
+    mine && list.length ? item("This video only", "Keep these rules, but leave the set alone", false, () => go(() => ruleAct("set/use", { id: null }))) : "",
+    item("+ New set of rules", "", false, () => { ruling.naming = { name: "", copy: !mine }; renderStory(); $("setName").focus(); }),
+    mine ? el("div", { className: "acts" }, line("Rename", () => { ruling.naming = { id: mine.id, name: mine.name }; renderStory(); $("setName").select(); }), line("Delete this set", () => confirm(`Delete the set “${mine.name}”? Videos that use it keep their rules.`) && go(() => ruleAct("set/remove", { id: mine.id })))) : "");
+  if (more) more.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); shut(); } };
+  return el("div", { className: "pick" }, el("span", { textContent: "Rules for" }), btn, more || "", mine && !more ? el("small", { textContent: "You can use this set on any video. What you change here is changed in the set too. Other videos keep the rules they have." }) : "");
+}
+/* A rule holds from a version on. A video that isn't one yet is kept first, by itself. */
+async function keptFirst() {
+  if (me()) return;
+  status("Keeping a copy of your video first…"); info = await act("api/version/keep", { into: ruling?.into || null }); status("");
+}
+async function ruleRemove(r) { if (await ruleAct("remove", { id: r.id })) render(); }
+async function ruleAdd(kind, body) {
+  const mine = ruling;
+  if (mine.busy) return false;
+  mine.busy = true; renderTray();
+  let ok = false;
+  try {
+    await keptFirst();
+    ok = await ruleAct("add", { kind, number: me().number, ...body });
+  } catch (e) { status(e.message); }
+  mine.busy = false;
+  if (ruling === mine) {
+    if (ok && kind === "logo") { setTool(null); mine.add = null; status("Cutwillow now looks for your logo in every new version."); }
+    render();
+    $("story").querySelector(`.switch[data-kind="${kind}"]`)?.focus();
+  }
+  return ok;
+}
+function rulesTray() {
+  if (ruling.add === "logo") return [el("button", { className: "gold wide", textContent: ruling.box ? "Save this rule" : "Draw the box first", disabled: !!ruling.busy || !ruling.box, onclick: saveLogo }),
+    el("div", { className: "acts" }, line("Cancel", () => { setTool(null); ruling.add = null; render(); }, { disabled: !!ruling.busy }))];
+  const into = me() ? null : follows(ruling.into, key => { ruling.into = key; });
+  return [into, me() ? "" : el("p", { textContent: "When you add the first rule, Cutwillow keeps this video as a version, so it has something to compare with." }), el("div", { className: "acts" }, line("Done", closeRules))].filter(Boolean);
+}
+function saveLogo() {
+  const [[x1, y1], [x2, y2]] = ruling.box.points, at = v.currentTime, done = ruleAdd("logo", { box: [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)], at });
+  renderStory();
+  return done;
 }
 
 /* ---------- saving, going back, branches ---------- */
@@ -1092,29 +1726,84 @@ $("libAdd").onclick = () => libraryAct(async () => {
 /* ---------- the tour: one real round on a sample film ---------- */
 const DEMO = "Move the caption up a little";
 const para = text => el("p", { textContent: text });
-/* Six steps, one idea each. at: what the arrow points at, then what else stays bright. before: does the step for you, so you see it happen. */
+/* One idea in each step, and not more than seven between the first and the last: a new tool gets a small tour of its own, below. at: what the arrow points at, then what else stays bright. before: does the step for you, so you see it happen. */
 const STEPS = [
   { title: "Welcome to Cutwillow", next: "Show me how", stay: "Not now",
-    text: () => [para("Your AI assistant edits the video. Cutwillow helps you tell it what to fix, and keeps every version safe."), para("Let's try it once on a sample film. It takes a minute, and you can't break anything.")] },
+    text: () => [para("Your AI assistant edits the video. Cutwillow helps you tell it what to fix, and keeps every version safe."), para("Let's try it once on a sample film. It takes a minute, and you can't break anything."), para("No account needed. Your videos stay on this computer.")] },
   { at: ["#playBtn", "#screen"], title: "Watch your video", text: () => [para("Press Play and look for anything you want changed. Here, the caption is too low.")],
     before: () => go(4.4) },
   { at: ["#noteBtn"], title: "Something wrong? Press here", text: () => [para("The video stops, so your assistant knows the exact moment you mean.")] },
-  { at: ["#compose", "#screen"], title: "Say what to change", text: () => [para("Write it in your own words. You can also draw on the picture to show where. We did one for you.")],
+  { at: ["#compose", "#screen"], title: "Say what to change", text: () => [para(`Write it in your own words, or ${canTalk ? "press Talk and say it" : "press Windows + H and say it"}. You can also draw on the picture to show where. We did one for you.`)],
     before: () => showDemo(), undo: () => cancelNote() },
-  { at: ["#talkBtn:not([hidden]), #noteText"], title: "Rather talk than type?", text: () => canTalk
-      ? [para("Press Talk, say what should change, and press it again. Cutwillow writes it down for you."), para("It's free, and your voice stays on this computer.")]
-      : [para("Click in the box, press Windows + H, and say what should change.")],
-    before: () => { if (pendingAt === null) return showDemo(); }, undo: () => stopTalk(false) },
   { at: ["#request"], title: "Give it to your assistant", text: () => [para("Press this button, then paste into your assistant, such as Claude Code. It makes the new version for you.")],
     before: async () => { if (pendingAt === null) return; if (openNotes().some(n => n.text === DEMO)) cancelNote(); else { await saveNote(); status(""); } } },
-  { at: ["#rail"], title: "Your new version appears here", text: () => [para("The newest is on top. Older ones stay, so you can always go back.")] },
+  { at: ["#rail", "#story"], title: "Your new version appears here", text: () => [para("The newest is on top. Older ones stay, so you can always go back."), para("On the right you see what changed. Press Undo beside a change you don't want.")] },
   { at: ["#mCompare", "#screen"], title: "Compare old and new", text: () => [para("Press Compare, then drag the line to see what changed.")],
     before: async () => { how = "wipe"; setCompare(true); go(1.5); slideDemo(); }, after: () => { if (cmp) return watch(me(), 4.4); } },
+  { at: ["#quick", "#rulesBtn"], title: "More that Cutwillow can do", text: () => [para("Cut silences and Automatic captions work right here, free and without an assistant."), para("My rules, at the top, keeps what must never change. Each one shows you how when you first open it.")] },
   { title: "You're ready", next: "Open my video", stay: "Stay with the sample", last: true,
-    text: () => [el("ol", {}, el("li", { textContent: "Open your video and save it as a version." }), el("li", { textContent: canTalk ? "Press T where something is wrong, and say it. Or N to type." : "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Help shows this tour again.")] },
+    text: () => [el("ol", {}, el("li", { textContent: "Open your video. Cutwillow keeps the original for you." }), el("li", { textContent: canTalk ? "Press T where something is wrong, and say it. Or N to type." : "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Help shows this tour again.")] },
 ];
+/* The small tours: shown once, on the person's own video, when a tool is opened for the first time. Help shows them again. */
+const SMALL = {
+  captions: { name: "Automatic captions", ready: () => words && !words.adding && words.lines.some(x => x.text.trim()), run: () => words || $("captionBtn").click(), wait: "The short tour starts when the words are written.",
+    end: () => { if (words) { words.tab = "words"; words.detail = false; renderStory(); $("story").scrollTop = 0; } },
+    steps: [
+      { at: [".said", "#screen"], title: "The words are written for you", text: () => [para("Click a line to hear it, and type over what is wrong."), para("Read every line. Yellow words are the ones Cutwillow is unsure about, but others can be wrong too.")],
+        before: () => { words.tab = "words"; renderStory(); v.pause(); const x = words.lines.find(y => y.text.trim()); if (!captionAt(v.currentTime)) seek(x.start + 0.01); } },
+      { at: [".tiles", "#screen"], title: "Choose how they look", text: () => [para("Click a style. You see it on your own video right away."), para("Change this style has the fonts, colors, movement, size and place.")],
+        before: () => { words.tab = "style"; words.detail = false; renderStory(); } },
+      { at: ["#request .gold"], title: "Save it as a new version", text: () => [para("The video you have stays as it is. You can correct the words or the style later.")] }] },
+  silences: { name: "Cut silences", ready: () => quiet && !quiet.cutting && quiet.heard && !quiet.heard.why && pauses().length, run: () => quiet || $("cutBtn").click(),
+    steps: [
+      { at: [".sil", "#lane"], title: "The pauses it found", text: () => [para("These can go. Untick a pause to keep it, or press Play to hear it.")] },
+      { at: ["#request .line", "#request .gold"], title: "Listen first, then cut", text: () => [para("Play the video without the silences. If it sounds good, save it. The video you have stays as it is.")] }] },
+  rules: { name: "My rules", ready: () => ruling && !ruling.add && $("ownRule"), run: () => ruling || $("rulesBtn").click(),
+    steps: [
+      { at: ["#story .must"], title: "What must stay?", text: () => [para("Switch it on once. Cutwillow checks every new version, and says so if it sees that one is broken.")] },
+      { at: ["#ownRule"], title: "Write your own rules", text: () => [para("Your assistant gets them with every request."), para("Do you make different kinds of videos? Keep a set of rules for each, at the top.")] }] },
+};
+/* Shown once after an update, to people who had Cutwillow already. A release with something new in it gets a new version and a new list here; tour: a small tour. */
+const NEWS = { version: "0.6.0", list: [
+  { title: "Automatic captions", text: "Written from the voice, in six styles", tour: "captions" },
+  { title: "My rules", text: "What must stay the same in every version", tour: "rules" },
+  { title: "Cut silences", text: "Now a button of its own, under your video", tour: "silences" },
+  { title: "Undo one change", text: "Press Undo beside it, also from earlier versions" },
+  { title: "Copy notes", text: "A list with times, for a client or an editor" }] };
+const shown = new Set();      // small tours and news that were seen, kept by the helper
+function remember(name) { shown.add(name); call("api/tour", {}, { shown: name }).catch(() => {}); }
+let small = null;      // the small tour on screen
+/* A tool was opened and has something to show. The first time, its small tour starts by itself. */
+function firstTime(name) {
+  if (shown.has(name) || touring() || document.querySelector("dialog[open]") || !SMALL[name].ready()) return;
+  small = SMALL[name]; tourSteps = small.steps; tourBack = null;
+  remember(name);
+  v.pause(); menu(false); closeNews(); status("");
+  $("tour").hidden = false;
+  showStep(0);
+}
+/* From Help or What's new: open the tool on the person's own video, and show its small tour again. */
+async function showTool(name) {
+  $("help").hidePopover(); $("newsDialog").close();
+  shown.delete(name);
+  if (!info) return status(`Open a video first. Then press ${SMALL[name].name}, and you see how it works.`);
+  if (pendingAt !== null && ($("noteText").value.trim() || shapes.length)) return status("Save or cancel your note first.");
+  if (cmp || old) await watch(ver(info.history.current));
+  if (SMALL[name].ready()) return firstTime(name);
+  SMALL[name].run();
+  if (SMALL[name].wait && !touring()) status(SMALL[name].wait);
+}
+function showNews() {
+  $("help").hidePopover(); remember("news-" + NEWS.version);
+  $("newsHave").textContent = `You have version ${updates.version}. Your videos and versions are as you left them.`;
+  $("newsList").replaceChildren(...NEWS.list.map(x => el("li", {}, el("div", {}, el("b", { textContent: x.title }), el("small", { textContent: x.text })), x.tour ? el("button", { textContent: "Show me", ariaLabel: `Show me ${x.title}`, onclick: () => showTool(x.tour) }) : null)));
+  $("newsDialog").showModal();
+}
+$("newsOk").onclick = () => $("newsDialog").close();
+$("helpNews").onclick = showNews;
+for (const b of document.querySelectorAll("[data-tour]")) b.onclick = () => showTool(b.dataset.tour);
 async function showDemo() { await startNote(); $("noteText").value = DEMO; shapes = [{ tool: "box", points: [[0.225, 0.75], [0.775, 0.91]] }]; showInk(); }
-let tourAt = -1, tourBack = null, tourBusy = false;
+let tourAt = -1, tourBack = null, tourBusy = false, tourSteps = STEPS;
 const touring = () => tourAt >= 0;
 async function slideDemo() {      // the line moves by itself for a moment, to show what it does
   const until = performance.now() + 2400, mine = tourAt;
@@ -1130,6 +1819,7 @@ async function slideDemo() {      // the line moves by itself for a moment, to s
 async function startTour() {
   if (touring()) return;
   menu(false); $("help").hidePopover(); closeNews(); cancelNote();
+  small = null; tourSteps = STEPS;
   tourBack = info && !info.sample ? { path: info.path, at: v.currentTime } : null;
   $("tour").hidden = false;
   await showStep(0);
@@ -1138,8 +1828,8 @@ async function showStep(i) {
   if (tourBusy) return;
   tourBusy = true;
   try {
-    const s = STEPS[i];
-    if (i === 1 && !info?.sample) {
+    const s = tourSteps[i];
+    if (!small && i === 1 && !info?.sample) {
       const r = await call("api/tour", {}, {});
       await openPath(r.video);
       if (info?.path !== r.video) throw new Error("The sample film couldn't be opened.");
@@ -1148,12 +1838,12 @@ async function showStep(i) {
     }
     tourAt = i;
     await s.before?.();
-    const steps = STEPS.length - 2, inside = i > 0 && !s.last;
-    $("dots").replaceChildren(...(inside ? Array.from({ length: steps }, (_, n) => el("i", { className: n + 1 === i ? "on" : n + 1 < i ? "past" : "" })) : []));
-    $("dots").setAttribute("aria-label", inside ? `Step ${i} of ${steps}` : ""); $("dots").hidden = !inside;
+    const steps = small ? tourSteps.length : STEPS.length - 2, inside = !!small || i > 0 && !s.last, at = small ? i + 1 : i;
+    $("dots").replaceChildren(...(inside ? Array.from({ length: steps }, (_, n) => el("i", { className: n + 1 === at ? "on" : n + 1 < at ? "past" : "" })) : []));
+    $("dots").setAttribute("aria-label", inside ? `Step ${at} of ${steps}` : ""); $("dots").hidden = !inside;
     $("tipTitle").textContent = s.title; $("tipText").replaceChildren(...s.text());
-    $("tipNextText").textContent = s.last && tourBack ? "Back to my video" : s.next || "Next";
-    $("tipStay").textContent = s.stay || ""; $("tipStay").hidden = !s.stay; $("tipBack").hidden = !inside; $("tipLogo").hidden = !!s.at;
+    $("tipNextText").textContent = s.last && tourBack ? "Back to my video" : s.next || (small && at === steps ? "Done" : "Next");
+    $("tipStay").textContent = s.stay || ""; $("tipStay").hidden = !s.stay; $("tipBack").hidden = !inside || !i; $("tipLogo").hidden = !!s.at;
     $("tip").classList.toggle("wide", !s.at);
     placeTip(true);
     for (const x of [$("tip"), $("point")]) { x.classList.remove("new"); void x.getBoundingClientRect(); x.classList.add("new"); }
@@ -1164,7 +1854,7 @@ async function showStep(i) {
 }
 function placeTip(scroll) {
   if (!touring()) return;
-  const lit = (STEPS[tourAt].at || []).map(q => document.querySelector(q)).filter(t => t?.getClientRects().length), tip = $("tip"), W = innerWidth, H = innerHeight, gap = 92;
+  const lit = (tourSteps[tourAt].at || []).map(q => document.querySelector(q)).filter(t => t?.getClientRects().length), tip = $("tip"), W = innerWidth, H = innerHeight, gap = 92;
   if (scroll) lit.forEach(t => t.scrollIntoView({ block: "nearest" }));
   const boxes = lit.map(t => { const r = t.getBoundingClientRect(); return { l: Math.max(3, r.left - 6), t: Math.max(3, r.top - 6), r: Math.min(W - 3, r.right + 6), b: Math.min(H - 3, r.bottom + 6) }; }).filter(x => x.r > x.l && x.b > x.t);
   /* Always two holes, so the light can glide from one step to the next. An unused one has no size. */
@@ -1212,15 +1902,17 @@ function drawArrow(from, to) {
 }
 async function moveTour(by) {
   if (tourBusy || !touring()) return;
-  const s = STEPS[tourAt];
+  const s = tourSteps[tourAt];
+  if (small && !tourSteps[tourAt + by]) return by > 0 ? endTour() : undefined;
   if (by > 0 && s.last) { await endTour(false); return tourBack ? openPath(tourBack.path, tourBack.at) : pick(); }
   await s.after?.();
   if (by < 0) await s.undo?.();
   await showStep(tourAt + by);
 }
 async function endTour(goBack = true) {
-  const s = STEPS[tourAt], left = tourAt;
+  const s = tourSteps[tourAt], left = tourAt;
   tourAt = -1; $("tour").hidden = true; $("tour").classList.remove("moving");
+  if (small) { const { end } = small; small = null; tourSteps = STEPS; return end?.(); }
   await s?.after?.();
   if (pendingAt !== null) cancelNote();
   call("api/tour", {}, { done: true }).catch(() => {});
@@ -1286,8 +1978,7 @@ async function byHand() {
 }
 /* Update now: the helper downloads and checks the new version, then this window waits while it is installed. */
 let fetching = false, leaving = false;
-const pause = ms => new Promise(r => setTimeout(r, ms));
-const unfinished = () => pendingAt !== null || talk ? "Finish your note first." : savingNote || quiet || touring() || document.querySelector("dialog[open]") || document.activeElement?.id === "why" ? "Finish what you're doing first." : "";
+const unfinished = () => pendingAt !== null || talk ? "Finish your note first." : savingNote || quiet || words || ruling || touring() || document.querySelector("dialog[open]") || document.activeElement?.id === "why" ? "Finish what you're doing first." : "";
 async function updateNow(n) {
   if (fetching) return;
   fetching = true;
@@ -1358,11 +2049,12 @@ document.addEventListener("keydown", e => {
   if (touring()) {
     if (e.key === "Escape") endTour();
     else if (e.key === "ArrowRight") moveTour(1);
-    else if (e.key === "ArrowLeft" && tourAt && !STEPS[tourAt].last) moveTour(-1);
+    else if (e.key === "ArrowLeft" && tourAt && !tourSteps[tourAt].last) moveTour(-1);
     return;
   }
   if (document.querySelector("dialog[open]")) return;
   const k = e.key.toLowerCase();
+  if (e.target.isContentEditable) return;
   if (/^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName) && e.target.type !== "range") {
     if (e.target.id === "noteText") {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveNote(); }
@@ -1376,6 +2068,8 @@ document.addEventListener("keydown", e => {
   if (k === "escape" && talk) { stopTalk(false); return $("noteText").focus(); }      // only the recording goes, not the note
   if (k === "escape" && pendingAt !== null) return cancelNote();
   if (k === "escape" && quiet) return closeSilence();
+  if (k === "escape" && words) return closeWords();
+  if (k === "escape" && ruling && !ruling.busy) return closeRules();
   if (e.target.type === "range" && k.startsWith("arrow")) return;      // the slider moves
   const does = { n: startNote, t: () => talk ? stopTalk() : startTalk(), d: () => draw(lastTool), f: togglePanels, x: flip, m: nextSound, " ": toggle, arrowleft: () => jump(-5), arrowright: () => jump(5),
     ",": () => step(-1), ".": () => step(1) }[k];
@@ -1394,14 +2088,14 @@ setInterval(async () => {
     if (JSON.stringify(d) === JSON.stringify(info)) return;
     const wasOld = old?.number;
     info = d;
-    if (d.stamp !== stamp) quiet = null;
+    if (d.stamp !== stamp) { quiet = ruling = words = null; if (!d.history) replaced.add(path); }
     if (wasOld) old = ver(wasOld) || null;
     if (cmp && !(ver(cmp.a) && ver(cmp.b))) cmp = null;
     render();
-    if (d.stamp !== stamp && !old && !cmp && pendingAt === null) { load(); status("The file changed, so it was loaded again."); }
+    if (d.stamp !== stamp && !old && !cmp && pendingAt === null) { load(); status(d.history ? "The file changed, so it was loaded again." : "Another program changed this file before Cutwillow made a copy. You see it as it is now."); }
     else if (before && all().length > before) {
       const x = all().at(-1);
-      status(`V${x.number} was just saved: ${x.summary}`, { "See it": () => watch(x, 0), [`Compare with V${parent(x).number}`]: () => compareNew(x) });
+      status(`V${x.number} was just saved: ${x.summary}`, { "See it": () => watch(x, 0), [`Compare with ${isFirst(parent(x)) ? "the original" : named(parent(x))}`]: () => compareNew(x) });
     } else {
       const f = d.videos.find(f => !had.has(f.path) && !all().some(x => x.file === f.name));
       if (f) status(`A new video is in this folder: ${f.name}`, { "Open it": () => openPath(f.path) });
@@ -1410,10 +2104,13 @@ setInterval(async () => {
 }, 5000);
 
 (async () => {
-  const { seen } = await call("api/tour");
+  const { seen, shown: had } = await call("api/tour");
+  for (const x of had) shown.add(x);
+  if (!seen) remember("news-" + NEWS.version);      // for a new person everything is new, and the first tour shows it
+  const fresh = !shown.has("news-" + NEWS.version);
   updates = await call("api/update");
   $("helpVersion").textContent = updates.version; $("updatesOn").checked = updates.on;
-  const { updated } = updates, told = () => { if (updated?.done) status(`Cutwillow is now version ${updates.version}.`); };
+  const { updated } = updates, told = () => { if (fresh) showNews(); else if (updated?.done) status(`Cutwillow is now version ${updates.version}.`); };
   if (seen) checkNew().catch(() => {}).then(() => { if (updated && !updated.done) updateFailed("The new version wasn't installed."); });      // not on the very first opening: that one starts with the tour, and is new anyway
   if (qs.get("video")) {
     await openPath(qs.get("video")); told();

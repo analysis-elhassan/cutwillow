@@ -1,7 +1,7 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, check, history, library, notes, project, sample, setup, silence, talk, update
+from . import APP_NAME, VERSION, captions, check, history, library, notes, project, rules, sample, setup, silence, styles, talk, update
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -10,6 +10,7 @@ HOME = os.path.expanduser("~")
 PORTS = range(8791, 8811)      # Frame Notes uses 8790, so both can be open
 MAX_BODY = 25 * 1024 * 1024
 STATIC = {"/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml"}
+FONTS = {f"/fonts/{x}.ttf": x for x in styles.FONTS}
 
 
 def recent(add=None):
@@ -87,21 +88,30 @@ def describe(path):
         last = {v["file"].lower(): v["number"] for v in past}
         said = history.marks(folder, mine_history["key"])
         for v in past:
-            v.update(said.get(v["number"]) or {"mark": None, "why": "", "undo": []})
+            v.update(said.get(v["number"]) or {"mark": None, "why": "", "undo": [], "earlier": []})
             v["edits"] = history.edits(v)      # also for versions saved before places were kept
             v["thumb"] = os.path.isfile(history.thumb_path(folder, v["sha256"]))
             f = os.path.join(folder, v["file"])      # is that file still this version?
             v["live"] = last[v["file"].lower()] == v["number"] and os.path.isfile(f) and history._unchanged(v, f, sure=False)
+        try:
+            mine_history.update(rules.shown(folder, mine_history["key"], paused=True), rulesDamaged=None)
+        except AppError as e:
+            mine_history.update(rules=[], fine={}, paused=False, set=None, rulesDamaged=str(e))
         mine_history["notes"] = history.placed_notes(folder, past)
         mine_history["origin"] = history.origin(past)
-        mine_history["takenOut"] = [{"number": n, "from": older, "cuts": cuts} for n, older, cuts in history.taken_out(path)]
+        mine_history["takenOut"] = [{"number": n, "from": older, "cuts": v.get("cuts"), "base": v.get("base")} for n, older, v in history.taken_out(path)]      # no cuts: it was captions
+        mine_history["captioned"] = history.captioned(path)
+    try:
+        sets = rules.sets()
+    except AppError:      # said when the person makes or chooses one
+        sets = []
     all_videos = history.videos(folder)
     st = os.stat(path)
     return {"path": path, "sample": sample.inside(path), "name": os.path.basename(path), "folder": folder, "notesFolder": notes.folder(path), "videos": items,
-            "notes": mine, "notesDamaged": damaged, "history": mine_history, "stamp": f"{st.st_size}-{st.st_mtime_ns}",
+            "notes": mine, "notesDamaged": damaged, "history": mine_history, "sameAs": None if mine_history else history.same_as(path, all_videos), "stamp": f"{st.st_size}-{st.st_mtime_ns}",
             "histories": [{"key": h["key"], "title": h["title"], "latest": len(h["versions"]),
                            "open": history.open_notes(folder, h["versions"], len(h["versions"]))} for h in all_videos],
-            "stored": history.stored_bytes(folder), "tools": silence.ready(), "command": command()}
+            "stored": history.stored_bytes(folder), "tools": silence.ready(), "captions": captions.ready(), "ruleSets": sets, "command": command()}
 
 
 class App(ThreadingHTTPServer):
@@ -118,12 +128,13 @@ class App(ThreadingHTTPServer):
         self.busy_lock = threading.Lock()
         self.pick_lock = threading.Lock()
         self.checks = check.Queue()
+        self.rules = rules.Queue(self.checks.turn)
         self.posts = 0      # notes, versions and recordings being saved right now
         self.updater = update.Updater()
         self.updated = None      # after an update: {"to": version, "done": whether it is this one}. The window is told once
         self.closing = threading.Event()      # the installer is taking over
         self.stop = threading.Event()
-        self.silences = silence.Desk()
+        self.silences, self.captions, self.better = silence.Desk(), captions.Desk(), captions.Better()
 
     @property
     def port(self):
@@ -142,8 +153,8 @@ class App(ThreadingHTTPServer):
         with self.busy_lock:
             if self.closing.is_set():
                 raise AppError("The update has already started.")
-            silences = getattr(self, "silences", None)      # a video being written
-            if self.posts > 1 or self.pick_lock.locked() or getattr(silences, "busy", False):      # 1 is this request
+            writing = any(getattr(getattr(self, x, None), "busy", False) for x in ("silences", "captions"))      # a video
+            if self.posts > 1 or self.pick_lock.locked() or writing:      # 1 is this request
                 raise AppError("Cutwillow is still busy. Wait for it to finish.")
             self.patience()      # forgets windows that are long gone
             if set(self.windows) - {window}:
@@ -212,6 +223,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "forbidden"})
         if self.command != "POST" and u.path in STATIC:
             return self.file(os.path.join(WEB, u.path[1:]), STATIC[u.path])
+        if self.command != "POST" and u.path in FONTS:
+            return self.file(styles.font_file(FONTS[u.path]), "font/ttf")
         if not secrets.compare_digest(q.get("t", "").encode(), app.token.encode()):
             return self.reply(403, f"Please open {APP_NAME} from its icon.".encode(), "text/plain")
         app.last_seen = max(app.last_seen, time.time())
@@ -268,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ping":
             return self.reply(200, WHO)
         if path == "/api/tour":
-            return self.reply(200, {"seen": sample.seen()})
+            return self.reply(200, {"seen": sample.seen(), "shown": sample.shown()})
         if path == "/api/update":
             told, self.server.updated = self.server.updated, None
             return self.reply(200, {**update.state(), "updated": told})
@@ -308,10 +321,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, probe(self.video(q)))
         if path == "/api/check":
             return self.reply(200, self.server.checks.ask(os.path.dirname(self.video(q)), q["key"], int(q["n"])))
+        if path == "/api/rules/check":
+            return self.reply(200, self.server.rules.ask(os.path.dirname(self.video(q)), q["key"], int(q["n"])))
         if path == "/api/silence":
             return self.reply(200, self.server.silences.listen(self.video(q)))
         if path == "/api/silence/cut":
             return self.reply(200, self.server.silences.progress(self.video(q)))
+        if path == "/api/captions":
+            return self.reply(200, self.server.captions.listen(self.video(q), q.get("language") or "auto"))
+        if path == "/api/captions/add":
+            return self.reply(200, self.server.captions.progress(self.video(q)))
+        if path == "/api/captions/styles":
+            return self.reply(200, styles.table())
+        if path == "/api/captions/better":
+            return self.reply(200, self.server.better.look())
         if path == "/media":
             return self.file(self.video(q))
         if path == "/version":
@@ -348,6 +371,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/library/use":
             return self.reply(200, library.use(b["id"], b.get("values"), b.get("title"), command=command()))
         if path == "/api/tour":
+            if b.get("shown"):
+                sample.show(b["shown"])
+                return self.reply(200, {"ok": True})
             if b.get("done"):
                 sample.done()
                 return self.reply(200, {"ok": True})
@@ -377,9 +403,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"text": talk.write_down(base64.b64decode(b["sound"]))})
         if path == "/api/setup":
             return self.reply(200, {"changed": setup.set_up(b["folder"], command(), remove=bool(b.get("remove")))})
+        if path == "/api/captions/better":
+            return self.reply(200, self.server.better.start() if b.get("start") else self.server.better.stop())
         p = self.video(q)
+        if path == "/api/captions/quit":
+            self.server.captions.quit(p, b.get("language") or "auto")
+            return self.reply(200, {"ok": True})
+        if path == "/api/captions/add":
+            return self.reply(200, self.server.captions.start(p, b["lines"], b.get("style"), b.get("language"), b.get("into")))
+        if path == "/api/captions/stop":
+            return self.reply(200, self.server.captions.stop(p))
+        if path == "/api/captions/file":
+            return self.reply(200, {"name": os.path.basename(captions.save_file(p, b["lines"]))})
         if path == "/api/silence/cut":
-            return self.reply(200, self.server.silences.start(p, b["cuts"], b.get("longer")))
+            return self.reply(200, self.server.silences.start(p, b["cuts"], b.get("longer"), b.get("into")))
         if path == "/api/silence/stop":
             return self.reply(200, self.server.silences.stop(p))
         if path == "/api/note/add":
@@ -388,8 +425,28 @@ class Handler(BaseHTTPRequestHandler):
             notes.update(self.noted(b.get("on") or p), b["id"], b.get("text"), b.get("done"))
         elif path == "/api/note/delete":
             notes.delete(self.noted(b.get("on") or p), b["id"])
+        elif path == "/api/rule/add":
+            rules.add(os.path.dirname(p), b["key"], b.get("kind"), b.get("number"), b.get("text"), b.get("seconds"), b.get("box"), b.get("at") or 0)
+        elif path == "/api/rule/remove":
+            rules.remove(os.path.dirname(p), b["key"], b["id"])
+        elif path == "/api/rule/pause":
+            rules.pause(os.path.dirname(p), b["key"], b["paused"])
+        elif path == "/api/rule/set/new":
+            rules.new_set(os.path.dirname(p), b["key"], b.get("name"), bool(b.get("copy", True)))
+        elif path == "/api/rule/set/use":
+            rules.use_set(os.path.dirname(p), b["key"], b.get("id"), b.get("number"))
+        elif path == "/api/rule/set/rename":
+            rules.rename_set(b["id"], b.get("name"))
+        elif path == "/api/rule/set/remove":
+            rules.remove_set(b["id"])
+        elif path == "/api/rule/fine":
+            rules.fine(os.path.dirname(p), b["key"], b["id"], b["number"], bool(b.get("on", True)))
+        elif path == "/api/rule/ending":
+            rules.keep_ending(os.path.dirname(p), b["key"], b["id"], b["number"])
+        elif path == "/api/version/keep":
+            history.keep_first(p, b.get("into"))
         elif path == "/api/version/mark":
-            history.mark(os.path.dirname(p), b["key"], b["number"], b.get("mark"), b.get("why"), b.get("undo") or [])
+            history.mark(os.path.dirname(p), b["key"], b["number"], b.get("mark"), b.get("why"), b.get("undo") or [], b.get("earlier") or [])
         elif path == "/api/version/thumb":
             folder, data = os.path.dirname(p), base64.b64decode(b["frame"])
             if not data.startswith(b"\xff\xd8") or len(data) > 200_000:
@@ -463,7 +520,7 @@ def run(video=None, idle=180):
     if not waiting or not app.windows:
         open_window(app.url(video))
     last = time.time()
-    while not app.stop.is_set() and (app.busy or app.silences.busy or time.time() - app.last_seen < app.patience(idle)):      # the window checks in every few seconds
+    while not app.stop.is_set() and (app.busy or app.silences.busy or app.captions.busy or time.time() - app.last_seen < app.patience(idle)):      # the window checks in every few seconds
         app.stop.wait(5)
         if time.time() - last > 30:      # the computer was asleep: give the window time to check in
             app.last_seen = time.time()

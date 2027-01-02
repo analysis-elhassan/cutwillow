@@ -7,7 +7,7 @@ import array, collections, contextlib, math, mmap, operator, os, shutil, subproc
 from . import history
 from .files import AppError, lock, probe, read_json, tool, write_json
 
-FORMAT = 3            # raise it when the comparing changes, so old results are made again
+FORMAT = 4            # raise it when the comparing changes, so old results are made again
 RATE = 4              # looks per second at the new video
 FINE = 3              # times as many at the older one, so a moment can be found between two looks
 W, H = 64, 36         # size of the small pictures
@@ -15,6 +15,7 @@ FRAME = W * H * 3
 CLEAR = 24            # how far apart two spots must be (of 255) to count as different
 SPOTS = 12            # how many color values must differ, of the 6,912 in a small picture
 FAINT = 2.5           # or this much on average over the whole picture, such as warmer colors
+AREA = 10             # how far the average color of an area (an eighth of the width) may be off when nothing may change
 LOUDER = 3.0          # decibels
 HZ = 12000
 QUIET = -55.0         # anything below this counts as silence
@@ -32,10 +33,11 @@ def ready():
     return bool(tool("ffmpeg"))
 
 
-def _read(video, picture, sound, sharp, rate, size):
+def _read(video, picture, sound, sharp, rate, size, part=()):
     """Small pictures, sharper pictures and plain sound of a video, written into temporary files. Nothing but this
-    file may be opened."""
-    start = [tool("ffmpeg"), "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-i", os.path.abspath(video)]
+    file may be opened. part: (where to begin, how many seconds), or nothing for the whole video."""
+    first, lasting = (["-ss", f"{part[0]:.3f}"], ["-t", f"{part[1]:.3f}"]) if part else ([], [])
+    start = [tool("ffmpeg"), "-v", "error", "-nostdin", "-protocol_whitelist", "file", *first, *lasting, "-i", os.path.abspath(video)]
     # round=up takes the picture that is on screen at each moment; the default takes one a little later, at a slow rate much later
     see = ["-map", "0:V:0", "-vf", f"fps={rate}:round=up,scale={W}:{H}:flags=area,format=rgb24", "-f", "rawvideo", "-y", picture,
            # The last two bits are only noise, and take the most space.
@@ -101,6 +103,15 @@ def _differs(new, old, j):
         return True
     lo, hi = _spread(bytes(map(min, *near)), min), _spread(bytes(map(max, *near)), max)
     return sum(x < a - CLEAR or x > b + CLEAR for x, a, b in zip(new, lo, hi)) >= SPOTS
+
+
+def _recolored(new, old, j):
+    """Stricter, for a part that must stay exactly the same: did the color of some areas change, such as a shirt that lost its blue?"""
+    def areas(x):
+        rows = [[sum(x[(y * W + k) * 3 + c:(y * W + k + 8) * 3:3]) for k in range(0, W, 8) for c in range(3)] for y in range(H)]
+        return [sum(n) / 48 for i in range(0, H, 6) for n in zip(*rows[i:i + 6])]
+    mine = areas(new)
+    return all(sum(abs(p - q) > AREA for p, q in zip(mine, areas(old[j + k]))) >= 3 for k in (0, -1, 1, -2, 2))
 
 
 def _tint(x, y=None):
@@ -236,10 +247,11 @@ def _belongs_beside(run, e, edits):
     return False
 
 
-def compare(older, newer, edits):
+def compare(older, newer, edits, part=None):
     """-> {changes: [{state, kind?, total?} per edit], extra: [{kind, start, end} or {kind: 'length', seconds}], more}
-    state: seen, unseen, length (the length agrees), off (it doesn't) or none (no time was given)."""
-    facts = [probe(x) for x in (older, newer)]
+    state: seen, unseen, added (it lies inside a part that is new, so there is nothing to compare it with), length (the length agrees), off (it doesn't) or none (no time was given).
+    part: compare only some seconds, [where they begin in the older one, in the newer one, how many]. Times count from there."""
+    facts = [{**probe(x), **({"duration": part[2]} if part else {})} for x in (older, newer)]
     tall = (facts[1].get("height") or 0) > (facts[1].get("width") or 0)
     sharp = (270, SHARP) if tall else (SHARP, 270)
     size = sum((x.get("duration") or 0) * (r * FRAME + RATE * sharp[0] * sharp[1] / 4) for x, r in zip(facts, (RATE * FINE, RATE)))
@@ -250,12 +262,12 @@ def compare(older, newer, edits):
         names = [[os.path.join(d, f"{who}.{what}") for what in ("rgb", "pcm", "nut")] for who in ("old", "new")]
         failed = []
 
-        def work(video, to, rate):
+        def work(video, to, rate, since=0):
             try:
-                _read(video, *to, rate, sharp)
+                _read(video, *to, rate, sharp, (since, part[2]) if part else ())
             except AppError as e:
                 failed.append(e)
-        jobs = [threading.Thread(target=work, args=x) for x in ((older, names[0], RATE * FINE), (newer, names[1], RATE))]
+        jobs = [threading.Thread(target=work, args=x) for x in ((older, names[0], RATE * FINE, *(part or ())[:1]), (newer, names[1], RATE, *(part or ())[1:2]))]
         [t.start() for t in jobs]
         [t.join() for t in jobs]
         if failed:
@@ -303,7 +315,7 @@ def compare(older, newer, edits):
                     if alike is not None and abs(off - alike) * RATE > NEAR:
                         continue      # a small change is no reason to look for a cut far away
                     j = round((t + off) * RATE * FINE)
-                    if -FINE <= j < a.count + FINE and not _differs(new, a, j):
+                    if -FINE <= j < a.count + FINE and not _differs(new, a, j) and not (part and _recolored(new, a, j)):
                         if fine.differs(i, (t + off) * RATE):
                             alike = off if alike is None else alike
                             continue
@@ -328,6 +340,9 @@ def compare(older, newer, edits):
             owned.append((start - EDGE, end + EDGE))
             if e.get("shift"):
                 changes.append({"state": "off" if missing else "length", "total": round(total, 1)})
+                continue
+            if any(p["shift"] > 0 and start >= p["start"] - 0.25 and end <= p["start"] + p["shift"] + 0.25 for p in placed):
+                changes.append({"state": "added"})
                 continue
             pad = EDGE if end - start < 1 else 0.25
             mine = [(k, r) for k, runs in (("picture", see), ("sound", hear)) for r in runs
@@ -389,7 +404,7 @@ def check(folder, key, number):
     if not older:
         raise AppError(f"V{number} has no earlier version to compare with.")
     if v.get("tool"):
-        raise AppError(f"Cutwillow made V{number} itself, by cutting silences. There is no list from an assistant to check.")
+        raise AppError(f"Cutwillow made V{number} itself. There is no list from an assistant to check.")
     if not ready():
         raise AppError("Comparing versions needs FFmpeg, which isn't on this computer.")
     paths = [history.object_path(folder, x["sha256"]) for x in (older, v)]
@@ -409,7 +424,7 @@ def check(folder, key, number):
 def words(result, edits):
     """The result as lines of text, for an assistant."""
     from .files import clock
-    say = {"seen": "change found", "unseen": "NO CHANGE FOUND", "length": "length agrees", "off": "LENGTH DOESN'T AGREE", "none": "not checked, no time given"}
+    say = {"seen": "change found", "unseen": "NO CHANGE FOUND", "length": "length agrees", "off": "LENGTH DOESN'T AGREE", "none": "not checked, no time given", "added": "not checked, it is in a part that was added"}
     out = [f"{say[c['state']]}: {e['text']}" for c, e in zip(result["changes"], edits)]
     for x in result["extra"]:
         if x["kind"] == "length":

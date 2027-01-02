@@ -3,7 +3,6 @@
 Rough order, open to change. If you want to work on one, open an issue first so we can agree on the shape.
 
 1. **More with FFmpeg**, which now comes with the app:
-   - automatic subtitles, together with the speech tool behind the Talk button
    - small preview copies, so big 4K videos play smoothly
    - finding black frames and frozen frames, and checking loudness
    - more video formats

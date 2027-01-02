@@ -100,6 +100,9 @@ def request(video, key, record, asked, command):
     story = [p.replace("\n", " ") for s in record.get("lineage") or [] for p in s["prompts"]]
     if story:
         lines += ["For background, these earlier requests shaped the original, oldest first. Don't redo them:"] + [f"- {p}" for p in story[-20:]] + [""]
+    from . import rules
+    if found := rules.shown(folder, key)["rules"]:
+        lines += ["My rules, for every version:"] + [f"- {r['ask']}" for r in found] + [""]
     lines += [f'Render to a new file in "{folder}" and don\'t overwrite the video there. Then keep it as a version with Cutwillow.',
               f"Run this first for the exact commands (in PowerShell, put & in front): {command} guide", f'This video\'s history key is "{key}".']
     return "\n".join(lines)

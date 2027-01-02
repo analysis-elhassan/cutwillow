@@ -3,8 +3,9 @@
   objects/ab/<sha256>              every saved file once, named by its contents
   videos/<key>/video.json          title of the video, and where its project files are
   videos/<key>/forks/<id>.json     one file per separate video that was started from this one
-  videos/<key>/marks.json          what the person thinks of each version: best, bad and why, changes to undo
+  videos/<key>/marks.json          what the person thinks of each version: best, bad and why, changes to undo (its own and earlier ones)
   thumbs/<sha256>.jpg              a small picture of each version, made again when missing
+  videos/<key>/rules.json          what must hold in every version, and is checked there (see rules.py)
   videos/<key>/checks/0002.json    whether the video agrees with the list of changes; made again when missing
   videos/<key>/versions/0001.json  one file per version: what was asked, what changed, which object
 
@@ -166,11 +167,12 @@ def forks(folder, key):
 
 
 def chain(past, number):
-    """A version and everything it was built on, newest first. After going back to V1, V2 is no longer part of it."""
+    """A version and everything it was built on, newest first. After going back to V1, V2 is no longer part of it.
+    base: a quick edit that was made on an older version than the newest."""
     by, out = {v["number"]: v for v in past}, []
     while number in by and number not in out:
         out.append(number)
-        number = by[number]["from"] if by[number]["kind"] == "restore" else number - 1
+        number = by[number]["from"] if by[number]["kind"] == "restore" else by[number].get("base") or number - 1
     return out
 
 
@@ -234,14 +236,16 @@ def _marks_path(folder, key):
 
 
 def marks(folder, key):
-    """What the person thinks of each version: {number: {mark: best|bad|None, why, undo: [places in the list of changes]}}"""
+    """What the person thinks of each version: {number: {mark: best|bad|None, why, undo: [places in the list of changes],
+    earlier: [[version, place] of a change from before it, to undo from here]}}"""
     try:
-        return {int(n): {"mark": m.get("mark"), "why": m.get("why") or "", "undo": m.get("undo") or []} for n, m in read_json(_marks_path(folder, key)).items()}
+        return {int(n): {"mark": m.get("mark"), "why": m.get("why") or "", "undo": m.get("undo") or [],
+                         "earlier": m.get("earlier") or []} for n, m in read_json(_marks_path(folder, key)).items()}
     except (OSError, ValueError, AttributeError):      # never worth hiding the versions for
         return {}
 
 
-def mark(folder, key, number, mark=None, why="", undo=()):
+def mark(folder, key, number, mark=None, why="", undo=(), earlier=()):
     """Remember what the person thinks of a version. The version itself never changes."""
     v, why = version(folder, key, number), re.sub(r"\s+", " ", str(why or "")).strip()[:300]
     if mark not in (None, "best", "bad"):
@@ -249,13 +253,17 @@ def mark(folder, key, number, mark=None, why="", undo=()):
     if files_of.SECRET_TEXT.search(why.encode("utf-8", "replace")):
         raise AppError("The text seems to contain a password or key. Take it out, then save again.")
     undo = sorted({i for i in undo if type(i) is int and 0 <= i < len(edits(v))})
+    past = versions(folder, key)
+    before = {x["number"]: len(edits(x)) for x in past if x["number"] in chain(past, v["number"])[1:] and not x.get("tool")}
+    earlier = sorted({(n, i) for n, i in (x for x in earlier if isinstance(x, (list, tuple)) and len(x) == 2)
+                      if type(n) is int and type(i) is int and 0 <= i < before.get(n, 0)})
     with lock(os.path.join(_root(folder), "lock"), wait=30):
         now = marks(folder, key)
         if mark == "best":      # there is one best
             for m in now.values():
                 m["mark"] = None if m["mark"] == "best" else m["mark"]
-        now[v["number"]] = {"mark": mark, "why": why if mark == "bad" else "", "undo": undo}
-        write_json(_marks_path(folder, key), {str(n): m for n, m in sorted(now.items()) if m["mark"] or m["undo"]})
+        now[v["number"]] = {"mark": mark, "why": why if mark == "bad" else "", "undo": undo, "earlier": [list(x) for x in earlier]}
+        write_json(_marks_path(folder, key), {str(n): m for n, m in sorted(now.items()) if m["mark"] or m["undo"] or m["earlier"]})
 
 
 def wishes(path):
@@ -264,23 +272,72 @@ def wishes(path):
     if not h:
         return [], []
     said, now = marks(folder, h["key"]), h["current"]
-    undo = [e["text"] for v in h["versions"] if v["number"] == now for i, e in enumerate(edits(v)) if i in said.get(now, {}).get("undo", [])]
+    mine, by = said.get(now, {}), {v["number"]: edits(v) for v in h["versions"]}
+    undo = [e["text"] for i, e in enumerate(by.get(now, [])) if i in mine.get("undo", [])]
+    undo += [f"{by[n][i]['text']} (from V{n}, with the time it had there)" for n, i in mine.get("earlier", [])]
     return undo, [(n, m["why"]) for n, m in said.items() if m["mark"] == "bad" and m["why"] and n != now]
 
 
+def keep_first(path, into=None):
+    """Before Cutwillow edits a video itself: the video as it is now becomes a version, when it isn't one yet. -> its history
+    into: the video it is the next version of; without it, one that was never saved starts a history of its own."""
+    h = lookup(path)
+    if h and h["current"]:
+        return h
+    key = h["key"] if h else into
+    home = key and project_folder(os.path.dirname(path), key)
+    save(path, video=key, new=not key, prompts=["The video as it was before a quick edit"] if key else (), summary="Before the quick edit" if key else "Original", made_by="You", project=None if home and os.path.isdir(home) else False)
+    return lookup(path)
+
+
+def made_from(folder, h, extra):
+    """For save(), after a quick edit of the version that h is about. Made from an older one than the newest, it says so and keeps
+    the project files that the older one had; the project folder itself belongs to the newest and stays as it is."""
+    if h["current"] == h["versions"][-1]["number"]:
+        home = project_folder(folder, h["key"])
+        return {"project": None if home and os.path.isdir(home) else False, "extra": extra}
+    had = next(v for v in h["versions"] if v["number"] == h["current"]).get("project")
+    return {"project": False, "extra": {**extra, "base": h["current"], **({"project": {**had, "diff": {}}} if had else {})}}
+
+
 def taken_out(path):
-    """Silences that Cutwillow cut since an assistant last made a version. -> [(version, the one before it, [[start, end]])]
-    The project an assistant works from doesn't know about them, so a new render would bring them back."""
+    """What Cutwillow did itself since an assistant last made a version: silences it cut, and captions. -> [(number, the one it was made from, version)]
+    The project an assistant works from doesn't know about it, so a new render would lose it."""
     h, out = lookup(path), []
     if not h or not h["current"]:
         return out
     line, by = chain(h["versions"], h["current"]), {v["number"]: v for v in h["versions"]}
+    until = None
     for n, older in zip(line, line[1:]):
-        if by[n].get("tool") == "silences":
-            out.insert(0, (n, older, by[n]["cuts"]))
-        elif by[n]["kind"] != "restore":
+        if until and n != until:      # captions that were corrected in a later version
+            continue
+        until = None
+        if by[n]["kind"] == "restore":      # the same as the version it came from, which is next
+            continue
+        if by[n].get("tool") == "captions":
+            until = by[n]["captions"]["under"]
+            out.insert(0, (n, until, by[n]))
+        elif by[n].get("tool"):
+            out.insert(0, (n, older, by[n]))
+        else:
             break
     return out
+
+
+def captioned(path):
+    """The captions that Cutwillow put on this picture, if they are still in it. -> {number, under: the version without them, exact: nothing was done after}"""
+    h, exact = lookup(path), True
+    if h and h["current"]:
+        by = {v["number"]: v for v in h["versions"]}
+        for v in (by[n] for n in chain(h["versions"], h["current"])):
+            if v["kind"] == "restore":
+                continue
+            if v.get("tool") == "captions":
+                return {"number": v["number"], "under": v["captions"]["under"], "exact": exact}
+            if not v.get("tool"):
+                break
+            exact = False
+    return None
 
 
 def thumb_path(folder, sha):
@@ -364,6 +421,17 @@ def lookup(path):
             now = next((v["number"] for v in reversed(mine) if _unchanged(v, path)), None)
             best = (mine[-1]["saved"], {**h, "current": now, "project": project_folder(folder, h["key"]), "forks": forks(folder, h["key"])})
     return best and best[1]
+
+
+def same_as(path, all_videos):
+    """For a video without a history: the newest saved version in this folder that holds exactly the same video, or None.
+    Only a file of the same size that agrees in a few places is read in full, and only once."""
+    folder, size = os.path.dirname(path), os.path.getsize(path)
+    for h in all_videos:
+        for v in reversed(h["versions"]):
+            if v["size"] == size and _looks_same(path, object_path(folder, v["sha256"]), size) and _contents(path) == v["sha256"]:
+                return {"key": h["key"], "title": h["title"], "number": v["number"], "name": v["file"], "video": newest_file(folder, h["key"])}
+    return None
 
 
 def _room(folder, size, what):
@@ -716,6 +784,9 @@ def fork(folder, key, number, to=None, title=None, made_by=None):
     with contextlib.suppress(OSError):      # the new video knows where it came from even if this can't be written
         write_json(os.path.join(os.path.dirname(_versions_dir(folder, key)), "forks", f"{link}.json"),
                    {"id": link, "number": int(number), "title": title, "key": new_key, "path": _relative(os.path.dirname(path), folder), "saved": record["saved"]})
+    from . import rules
+    with contextlib.suppress(OSError, AppError):      # the new video is complete without them
+        rules.carry(folder, key, os.path.dirname(path), new_key)
     return path, new_key, record
 
 

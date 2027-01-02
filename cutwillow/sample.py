@@ -1,5 +1,5 @@
 """A small sample film with three versions, for the tour. It is made in the app's own folder, away from your videos."""
-import os, shutil, time
+import os, re, shutil, time
 from . import history, notes
 from .files import data_dir, settings, write_settings
 from .project import free_name
@@ -52,3 +52,14 @@ def seen():
 
 def done():
     write_settings(toured=True)
+
+
+def shown():
+    """The small tours and the news that were already seen."""
+    had = settings().get("shown")
+    return [x for x in had if isinstance(x, str)] if isinstance(had, list) else []
+
+
+def show(name):
+    if re.fullmatch(r"[a-z0-9.-]{1,40}", str(name)) and name not in shown():
+        write_settings(shown=[*shown(), name][-60:])

@@ -17,6 +17,8 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 |---|---|
 | `cutwillow/history.py` | Versions: save, restore, verify |
 | `cutwillow/check.py` | Compares a version with the one before it |
+| `cutwillow/rules.py` | The person's rules for a video, and checking them in every version |
+| `cutwillow/captions.py`, `cutwillow/styles.py` | Writes down what is said, and puts it on the picture |
 | `cutwillow/silence.py` | Finds long pauses, and cuts them into a new version |
 | `cutwillow/project.py` | Which project files to keep, and which to leave out |
 | `cutwillow/library.py` | Saved requests and templates |
@@ -26,7 +28,7 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 | `cutwillow/server.py` | The local helper behind the window |
 | `cutwillow/cli.py` | Commands, and the guide for assistants |
 | `cutwillow/web/` | The window: plain HTML, CSS and JavaScript |
-| `packaging/` | The Windows app and installer |
+| `packaging/` | The Windows app and installer. `check_old.py` tries an update from an older public version |
 
 ## Promises to keep
 
@@ -34,6 +36,7 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 - Never send anything about the person or their work off the computer. The only thing Cutwillow does online by itself is ask GitHub for the newest version number, and people can turn that off.
 - Older notes and versions must keep opening.
 - Say problems in plain words and tell the person what to do next.
+- A new feature is finished when people can find it: a small tour in `SMALL` and a line in `NEWS`, both in `web/app.js`. The first tour stays at seven steps.
 - Ask in an issue before adding a dependency.
 
 ## Send a change
