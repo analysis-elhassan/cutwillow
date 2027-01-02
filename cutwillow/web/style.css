@@ -347,6 +347,21 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.5 inherit; font-
 #tip .gold:hover { background:#24704f; }
 @keyframes arrive { from { opacity:0; transform:translateY(-14px) scale(.97); } }
 
+/* what's new */
+#newsDialog { width:min(560px,calc(100vw - 24px)); background:var(--text); color:#0c2420; border:0; border-radius:22px; padding:26px 28px; box-shadow:0 24px 64px rgba(0,0,0,.55); }
+#newsDialog h2 { margin:0 0 4px; font-size:25px; }
+#newsDialog p { margin:0 0 14px; color:#29473f; }
+#newsList { margin:0 0 16px; padding:0; list-style:none; }
+#newsList li { display:flex; align-items:center; gap:14px; padding:11px 0; border-top:1px solid #d5dfc6; }
+#newsList div { flex:1; }
+#newsList b { display:block; font-size:16.5px; }
+#newsList small { color:#29473f; font-size:14px; }
+#newsDialog button { color:#1b5a45; border:1.5px solid #1b5a45; border-radius:20px; padding:6px 16px; min-height:38px; font-weight:600; }
+#newsDialog button:hover { background:#d5dfc6; }
+#newsDialog #newsOk { display:block; margin-left:auto; background:#1b5a45; color:#fff; padding:6px 22px; }
+#newsDialog :focus-visible { outline-color:#1b5a45; outline-offset:2px; }
+#help .sub { padding-left:28px; }
+
 /* the tour */
 #tour { position:fixed; inset:0; z-index:12; }
 #dim { position:fixed; inset:0; background:rgba(3,12,10,.7); }

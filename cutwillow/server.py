@@ -281,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ping":
             return self.reply(200, WHO)
         if path == "/api/tour":
-            return self.reply(200, {"seen": sample.seen()})
+            return self.reply(200, {"seen": sample.seen(), "shown": sample.shown()})
         if path == "/api/update":
             told, self.server.updated = self.server.updated, None
             return self.reply(200, {**update.state(), "updated": told})
@@ -371,6 +371,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/library/use":
             return self.reply(200, library.use(b["id"], b.get("values"), b.get("title"), command=command()))
         if path == "/api/tour":
+            if b.get("shown"):
+                sample.show(b["shown"])
+                return self.reply(200, {"ok": True})
             if b.get("done"):
                 sample.done()
                 return self.reply(200, {"ok": True})

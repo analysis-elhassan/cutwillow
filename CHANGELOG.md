@@ -2,7 +2,7 @@
 
 ## Next version
 
-- New: Automatic captions, in the Quick edits row. Cutwillow writes down what is said, you read and correct the words, and it puts them on the picture as the next version. Free, and on your computer. It was tested in English, Spanish, Portuguese, German, Indonesian, Turkish, French, Arabic and Urdu. It makes mistakes, so read every line.
+- New: automatic captions in six styles, free and on your computer. Press Automatic captions in the Quick edits row: Cutwillow writes down what is said, you read and correct the words, and it puts them on the picture as the next version. It was tested in English, Spanish, Portuguese, German, Indonesian, Turkish, French, Arabic and Urdu. It makes mistakes, so read every line.
 - Six caption styles to choose with one click: Highlight, Plain, Calm, Box, One word and Word by word. In four of them something follows the voice, such as the color of the word that is being spoken. You see the style live on your own video before anything is saved.
 - Change this style lets you choose the font, the colors, how captions come in, their size and their place. Your style is remembered for the next video. Arabic and Urdu have fonts of their own.
 - You can add a line that was missed, correct them again later, or save them as a subtitle file (.srt).
@@ -19,6 +19,8 @@
 - Cut silences is now a button of its own, in a Quick edits row under the video. It works right away: a video you haven't saved yet is kept as the original first, by itself.
 - A new video is called Original (V1) as soon as you open it, and your first edit becomes V2. Cutwillow keeps a copy of the original by itself at your first edit, or when you copy a request for your assistant. Nothing in your saved versions changes.
 - When you open the same video again under another name in the same folder, Cutwillow says so and offers to open the one you already have.
+- Each new tool shows you how it works the first time you open it, in two or three short steps on your own video. After an update you see once what is new. Help has all of it again.
+- The one-minute tour now also shows Undo, and where the new tools are.
 - Saving a version says more clearly when to keep the files your assistant used.
 
 ## 0.5.3

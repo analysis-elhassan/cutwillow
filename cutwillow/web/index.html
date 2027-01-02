@@ -29,6 +29,10 @@
 
 <div id="help" popover>
   <button id="helpTour"><b>Show me around</b><small>A one-minute tour on a sample film</small></button>
+  <button class="sub" data-tour="captions"><b>Automatic captions</b><small>A short tour on your own video</small></button>
+  <button class="sub" data-tour="silences"><b>Cut silences</b><small>A short tour on your own video</small></button>
+  <button class="sub" data-tour="rules"><b>My rules</b><small>A short tour on your own video</small></button>
+  <button id="helpNews"><b>What's new</b><small>The newest things in Cutwillow</small></button>
   <button id="helpNew"><b>Check for a new version</b><small>You have Cutwillow <span id="helpVersion"></span></small></button>
   <button id="helpStar"><b>Star Cutwillow on GitHub</b><small>Helps other people find it</small></button>
   <hr>
@@ -113,6 +117,13 @@
   <div class="acts" id="newsActs"></div>
   <button id="newsShut" aria-label="Not now" title="Not now" hidden><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
 </section>
+
+<dialog id="newsDialog" aria-labelledby="newsHead">
+  <h2 id="newsHead">What's new in Cutwillow</h2>
+  <p id="newsHave"></p>
+  <ul id="newsList"></ul>
+  <button id="newsOk" autofocus>Got it</button>
+</dialog>
 
 <dialog id="updating" aria-labelledby="updatingTitle">
   <h2 id="updatingTitle" tabindex="-1" autofocus></h2>

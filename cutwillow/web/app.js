@@ -945,7 +945,7 @@ async function findSilences() {
       await new Promise(done => setTimeout(done, 400));
     }
   } catch (e) { if (quiet !== mine) return; mine.heard = { why: e.message }; }
-  drawSilence();
+  drawSilence(); firstTime("silences");
 }
 $("cutBtn").onclick = () => quiet ? closeSilence() : findSilences();
 
@@ -1081,7 +1081,7 @@ async function openWords() {
   const now = await call("api/captions/add", { path: mine.path }).catch(() => null);
   if (words !== mine) return;
   if (now?.state === "working") return followWords(mine);      // it was still writing the video
-  if (!mine.said) listen(mine);
+  if (!mine.said) listen(mine); else firstTime("captions");
   call("api/captions/better").then(d => { mine.better = d; if (words !== mine) return; if (d.stage === "downloading") followBetter(mine); else drawWords(); }).catch(() => {});
 }
 $("captionBtn").onclick = () => words ? closeWords() : openWords();
@@ -1101,7 +1101,7 @@ async function listen(mine) {
       await pause(500);
     }
   } catch (e) { if (!still()) return; mine.said = { why: e.message }; }
-  drawWords();
+  drawWords(); firstTime("captions");
 }
 const captionAt = t => words?.lines.find(x => x.text.trim() && t >= x.start - 0.01 && t < x.end);
 /* On the picture, the way the saved video will have it. */
@@ -1482,7 +1482,7 @@ async function openRules() {
   if (cmp) await watch(me());
   cancelNote(); v.pause(); sel = null;
   ruling = { add: null, ending: 3, length: info.history?.rules?.find(r => r.kind === "length")?.seconds || 30, text: "", into: "" };
-  render();
+  render(); firstTime("rules");
 }
 function closeRules() { setTool(null); ruling = null; render(); }
 $("rulesBtn").onclick = openRules;
@@ -1726,29 +1726,84 @@ $("libAdd").onclick = () => libraryAct(async () => {
 /* ---------- the tour: one real round on a sample film ---------- */
 const DEMO = "Move the caption up a little";
 const para = text => el("p", { textContent: text });
-/* Six steps, one idea each. at: what the arrow points at, then what else stays bright. before: does the step for you, so you see it happen. */
+/* One idea in each step, and not more than seven between the first and the last: a new tool gets a small tour of its own, below. at: what the arrow points at, then what else stays bright. before: does the step for you, so you see it happen. */
 const STEPS = [
   { title: "Welcome to Cutwillow", next: "Show me how", stay: "Not now",
     text: () => [para("Your AI assistant edits the video. Cutwillow helps you tell it what to fix, and keeps every version safe."), para("Let's try it once on a sample film. It takes a minute, and you can't break anything."), para("No account needed. Your videos stay on this computer.")] },
   { at: ["#playBtn", "#screen"], title: "Watch your video", text: () => [para("Press Play and look for anything you want changed. Here, the caption is too low.")],
     before: () => go(4.4) },
   { at: ["#noteBtn"], title: "Something wrong? Press here", text: () => [para("The video stops, so your assistant knows the exact moment you mean.")] },
-  { at: ["#compose", "#screen"], title: "Say what to change", text: () => [para("Write it in your own words. You can also draw on the picture to show where. We did one for you.")],
+  { at: ["#compose", "#screen"], title: "Say what to change", text: () => [para(`Write it in your own words, or ${canTalk ? "press Talk and say it" : "press Windows + H and say it"}. You can also draw on the picture to show where. We did one for you.`)],
     before: () => showDemo(), undo: () => cancelNote() },
-  { at: ["#talkBtn:not([hidden]), #noteText"], title: "Rather talk than type?", text: () => canTalk
-      ? [para("Press Talk, say what should change, and press it again. Cutwillow writes it down for you."), para("It's free, and your voice stays on this computer.")]
-      : [para("Click in the box, press Windows + H, and say what should change.")],
-    before: () => { if (pendingAt === null) return showDemo(); }, undo: () => stopTalk(false) },
   { at: ["#request"], title: "Give it to your assistant", text: () => [para("Press this button, then paste into your assistant, such as Claude Code. It makes the new version for you.")],
     before: async () => { if (pendingAt === null) return; if (openNotes().some(n => n.text === DEMO)) cancelNote(); else { await saveNote(); status(""); } } },
-  { at: ["#rail"], title: "Your new version appears here", text: () => [para("The newest is on top. Older ones stay, so you can always go back.")] },
+  { at: ["#rail", "#story"], title: "Your new version appears here", text: () => [para("The newest is on top. Older ones stay, so you can always go back."), para("On the right you see what changed. Press Undo beside a change you don't want.")] },
   { at: ["#mCompare", "#screen"], title: "Compare old and new", text: () => [para("Press Compare, then drag the line to see what changed.")],
     before: async () => { how = "wipe"; setCompare(true); go(1.5); slideDemo(); }, after: () => { if (cmp) return watch(me(), 4.4); } },
+  { at: ["#quick", "#rulesBtn"], title: "More that Cutwillow can do", text: () => [para("Cut silences and Automatic captions work right here, free and without an assistant."), para("My rules, at the top, keeps what must never change. Each one shows you how when you first open it.")] },
   { title: "You're ready", next: "Open my video", stay: "Stay with the sample", last: true,
     text: () => [el("ol", {}, el("li", { textContent: "Open your video. Cutwillow keeps the original for you." }), el("li", { textContent: canTalk ? "Press T where something is wrong, and say it. Or N to type." : "Press N where something is wrong." }), el("li", { textContent: "Copy the request into your assistant." })), para("The bottom right corner always shows your next step. Help shows this tour again.")] },
 ];
+/* The small tours: shown once, on the person's own video, when a tool is opened for the first time. Help shows them again. */
+const SMALL = {
+  captions: { name: "Automatic captions", ready: () => words && !words.adding && words.lines.some(x => x.text.trim()), run: () => words || $("captionBtn").click(), wait: "The short tour starts when the words are written.",
+    end: () => { if (words) { words.tab = "words"; words.detail = false; renderStory(); $("story").scrollTop = 0; } },
+    steps: [
+      { at: [".said", "#screen"], title: "The words are written for you", text: () => [para("Click a line to hear it, and type over what is wrong."), para("Read every line. Yellow words are the ones Cutwillow is unsure about, but others can be wrong too.")],
+        before: () => { words.tab = "words"; renderStory(); v.pause(); const x = words.lines.find(y => y.text.trim()); if (!captionAt(v.currentTime)) seek(x.start + 0.01); } },
+      { at: [".tiles", "#screen"], title: "Choose how they look", text: () => [para("Click a style. You see it on your own video right away."), para("Change this style has the fonts, colors, movement, size and place.")],
+        before: () => { words.tab = "style"; words.detail = false; renderStory(); } },
+      { at: ["#request .gold"], title: "Save it as a new version", text: () => [para("The video you have stays as it is. You can correct the words or the style later.")] }] },
+  silences: { name: "Cut silences", ready: () => quiet && !quiet.cutting && quiet.heard && !quiet.heard.why && pauses().length, run: () => quiet || $("cutBtn").click(),
+    steps: [
+      { at: [".sil", "#lane"], title: "The pauses it found", text: () => [para("These can go. Untick a pause to keep it, or press Play to hear it.")] },
+      { at: ["#request .line", "#request .gold"], title: "Listen first, then cut", text: () => [para("Play the video without the silences. If it sounds good, save it. The video you have stays as it is.")] }] },
+  rules: { name: "My rules", ready: () => ruling && !ruling.add && $("ownRule"), run: () => ruling || $("rulesBtn").click(),
+    steps: [
+      { at: ["#story .must"], title: "What must stay?", text: () => [para("Switch it on once. Cutwillow checks every new version, and says so if it sees that one is broken.")] },
+      { at: ["#ownRule"], title: "Write your own rules", text: () => [para("Your assistant gets them with every request."), para("Do you make different kinds of videos? Keep a set of rules for each, at the top.")] }] },
+};
+/* Shown once after an update, to people who had Cutwillow already. A release with something new in it gets a new version and a new list here; tour: a small tour. */
+const NEWS = { version: "0.6.0", list: [
+  { title: "Automatic captions", text: "Written from the voice, in six styles", tour: "captions" },
+  { title: "My rules", text: "What must stay the same in every version", tour: "rules" },
+  { title: "Cut silences", text: "Now a button of its own, under your video", tour: "silences" },
+  { title: "Undo one change", text: "Press Undo beside it, also from earlier versions" },
+  { title: "Copy notes", text: "A list with times, for a client or an editor" }] };
+const shown = new Set();      // small tours and news that were seen, kept by the helper
+function remember(name) { shown.add(name); call("api/tour", {}, { shown: name }).catch(() => {}); }
+let small = null;      // the small tour on screen
+/* A tool was opened and has something to show. The first time, its small tour starts by itself. */
+function firstTime(name) {
+  if (shown.has(name) || touring() || document.querySelector("dialog[open]") || !SMALL[name].ready()) return;
+  small = SMALL[name]; tourSteps = small.steps; tourBack = null;
+  remember(name);
+  v.pause(); menu(false); closeNews(); status("");
+  $("tour").hidden = false;
+  showStep(0);
+}
+/* From Help or What's new: open the tool on the person's own video, and show its small tour again. */
+async function showTool(name) {
+  $("help").hidePopover(); $("newsDialog").close();
+  shown.delete(name);
+  if (!info) return status(`Open a video first. Then press ${SMALL[name].name}, and you see how it works.`);
+  if (pendingAt !== null && ($("noteText").value.trim() || shapes.length)) return status("Save or cancel your note first.");
+  if (cmp || old) await watch(ver(info.history.current));
+  if (SMALL[name].ready()) return firstTime(name);
+  SMALL[name].run();
+  if (SMALL[name].wait && !touring()) status(SMALL[name].wait);
+}
+function showNews() {
+  $("help").hidePopover(); remember("news-" + NEWS.version);
+  $("newsHave").textContent = `You have version ${updates.version}. Your videos and versions are as you left them.`;
+  $("newsList").replaceChildren(...NEWS.list.map(x => el("li", {}, el("div", {}, el("b", { textContent: x.title }), el("small", { textContent: x.text })), x.tour ? el("button", { textContent: "Show me", ariaLabel: `Show me ${x.title}`, onclick: () => showTool(x.tour) }) : null)));
+  $("newsDialog").showModal();
+}
+$("newsOk").onclick = () => $("newsDialog").close();
+$("helpNews").onclick = showNews;
+for (const b of document.querySelectorAll("[data-tour]")) b.onclick = () => showTool(b.dataset.tour);
 async function showDemo() { await startNote(); $("noteText").value = DEMO; shapes = [{ tool: "box", points: [[0.225, 0.75], [0.775, 0.91]] }]; showInk(); }
-let tourAt = -1, tourBack = null, tourBusy = false;
+let tourAt = -1, tourBack = null, tourBusy = false, tourSteps = STEPS;
 const touring = () => tourAt >= 0;
 async function slideDemo() {      // the line moves by itself for a moment, to show what it does
   const until = performance.now() + 2400, mine = tourAt;
@@ -1764,6 +1819,7 @@ async function slideDemo() {      // the line moves by itself for a moment, to s
 async function startTour() {
   if (touring()) return;
   menu(false); $("help").hidePopover(); closeNews(); cancelNote();
+  small = null; tourSteps = STEPS;
   tourBack = info && !info.sample ? { path: info.path, at: v.currentTime } : null;
   $("tour").hidden = false;
   await showStep(0);
@@ -1772,8 +1828,8 @@ async function showStep(i) {
   if (tourBusy) return;
   tourBusy = true;
   try {
-    const s = STEPS[i];
-    if (i === 1 && !info?.sample) {
+    const s = tourSteps[i];
+    if (!small && i === 1 && !info?.sample) {
       const r = await call("api/tour", {}, {});
       await openPath(r.video);
       if (info?.path !== r.video) throw new Error("The sample film couldn't be opened.");
@@ -1782,12 +1838,12 @@ async function showStep(i) {
     }
     tourAt = i;
     await s.before?.();
-    const steps = STEPS.length - 2, inside = i > 0 && !s.last;
-    $("dots").replaceChildren(...(inside ? Array.from({ length: steps }, (_, n) => el("i", { className: n + 1 === i ? "on" : n + 1 < i ? "past" : "" })) : []));
-    $("dots").setAttribute("aria-label", inside ? `Step ${i} of ${steps}` : ""); $("dots").hidden = !inside;
+    const steps = small ? tourSteps.length : STEPS.length - 2, inside = !!small || i > 0 && !s.last, at = small ? i + 1 : i;
+    $("dots").replaceChildren(...(inside ? Array.from({ length: steps }, (_, n) => el("i", { className: n + 1 === at ? "on" : n + 1 < at ? "past" : "" })) : []));
+    $("dots").setAttribute("aria-label", inside ? `Step ${at} of ${steps}` : ""); $("dots").hidden = !inside;
     $("tipTitle").textContent = s.title; $("tipText").replaceChildren(...s.text());
-    $("tipNextText").textContent = s.last && tourBack ? "Back to my video" : s.next || "Next";
-    $("tipStay").textContent = s.stay || ""; $("tipStay").hidden = !s.stay; $("tipBack").hidden = !inside; $("tipLogo").hidden = !!s.at;
+    $("tipNextText").textContent = s.last && tourBack ? "Back to my video" : s.next || (small && at === steps ? "Done" : "Next");
+    $("tipStay").textContent = s.stay || ""; $("tipStay").hidden = !s.stay; $("tipBack").hidden = !inside || !i; $("tipLogo").hidden = !!s.at;
     $("tip").classList.toggle("wide", !s.at);
     placeTip(true);
     for (const x of [$("tip"), $("point")]) { x.classList.remove("new"); void x.getBoundingClientRect(); x.classList.add("new"); }
@@ -1798,7 +1854,7 @@ async function showStep(i) {
 }
 function placeTip(scroll) {
   if (!touring()) return;
-  const lit = (STEPS[tourAt].at || []).map(q => document.querySelector(q)).filter(t => t?.getClientRects().length), tip = $("tip"), W = innerWidth, H = innerHeight, gap = 92;
+  const lit = (tourSteps[tourAt].at || []).map(q => document.querySelector(q)).filter(t => t?.getClientRects().length), tip = $("tip"), W = innerWidth, H = innerHeight, gap = 92;
   if (scroll) lit.forEach(t => t.scrollIntoView({ block: "nearest" }));
   const boxes = lit.map(t => { const r = t.getBoundingClientRect(); return { l: Math.max(3, r.left - 6), t: Math.max(3, r.top - 6), r: Math.min(W - 3, r.right + 6), b: Math.min(H - 3, r.bottom + 6) }; }).filter(x => x.r > x.l && x.b > x.t);
   /* Always two holes, so the light can glide from one step to the next. An unused one has no size. */
@@ -1846,15 +1902,17 @@ function drawArrow(from, to) {
 }
 async function moveTour(by) {
   if (tourBusy || !touring()) return;
-  const s = STEPS[tourAt];
+  const s = tourSteps[tourAt];
+  if (small && !tourSteps[tourAt + by]) return by > 0 ? endTour() : undefined;
   if (by > 0 && s.last) { await endTour(false); return tourBack ? openPath(tourBack.path, tourBack.at) : pick(); }
   await s.after?.();
   if (by < 0) await s.undo?.();
   await showStep(tourAt + by);
 }
 async function endTour(goBack = true) {
-  const s = STEPS[tourAt], left = tourAt;
+  const s = tourSteps[tourAt], left = tourAt;
   tourAt = -1; $("tour").hidden = true; $("tour").classList.remove("moving");
+  if (small) { const { end } = small; small = null; tourSteps = STEPS; return end?.(); }
   await s?.after?.();
   if (pendingAt !== null) cancelNote();
   call("api/tour", {}, { done: true }).catch(() => {});
@@ -1991,7 +2049,7 @@ document.addEventListener("keydown", e => {
   if (touring()) {
     if (e.key === "Escape") endTour();
     else if (e.key === "ArrowRight") moveTour(1);
-    else if (e.key === "ArrowLeft" && tourAt && !STEPS[tourAt].last) moveTour(-1);
+    else if (e.key === "ArrowLeft" && tourAt && !tourSteps[tourAt].last) moveTour(-1);
     return;
   }
   if (document.querySelector("dialog[open]")) return;
@@ -2046,10 +2104,13 @@ setInterval(async () => {
 }, 5000);
 
 (async () => {
-  const { seen } = await call("api/tour");
+  const { seen, shown: had } = await call("api/tour");
+  for (const x of had) shown.add(x);
+  if (!seen) remember("news-" + NEWS.version);      // for a new person everything is new, and the first tour shows it
+  const fresh = !shown.has("news-" + NEWS.version);
   updates = await call("api/update");
   $("helpVersion").textContent = updates.version; $("updatesOn").checked = updates.on;
-  const { updated } = updates, told = () => { if (updated?.done) status(`Cutwillow is now version ${updates.version}.`); };
+  const { updated } = updates, told = () => { if (fresh) showNews(); else if (updated?.done) status(`Cutwillow is now version ${updates.version}.`); };
   if (seen) checkNew().catch(() => {}).then(() => { if (updated && !updated.done) updateFailed("The new version wasn't installed."); });      // not on the very first opening: that one starts with the tour, and is new anyway
   if (qs.get("video")) {
     await openPath(qs.get("video")); told();

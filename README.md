@@ -55,7 +55,7 @@ Checking changes needs [FFmpeg](https://ffmpeg.org/download.html). If you don't 
 
 ## How it works
 
-The first time you open Cutwillow, a one-minute tour shows you these steps on a sample film. It is always there under **Help**.
+The first time you open Cutwillow, a one-minute tour shows you these steps on a sample film. It is always there under **Help**. Cut silences, Automatic captions and My rules each have a small tour of their own, the first time you open them.
 
 1. Open a video. It's your **Original (V1)**. Cutwillow keeps a copy by itself at your first edit, or when you copy a request.
 2. Pause where something is wrong, press **N**, write a note, and draw on the picture if it helps. Or press **T** and say it.

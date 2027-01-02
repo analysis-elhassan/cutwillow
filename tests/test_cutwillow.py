@@ -576,7 +576,10 @@ class Server(Base):
                     talk.write_down(sound)
 
     def test_tour_and_its_sample_film(self):
-        self.assertEqual(self.ask("/api/tour"), (200, b'{"seen": false}'))
+        self.assertEqual(json.loads(self.ask("/api/tour")[1]), {"seen": False, "shown": []})
+        for name in ("captions", "captions", "news-0.6.0", "../x", ["a"]):
+            self.ask("/api/tour", {"shown": name})
+        self.assertEqual(json.loads(self.ask("/api/tour")[1]), {"seen": False, "shown": ["captions", "news-0.6.0"]})
         film = json.loads(self.ask("/api/tour", {})[1])["video"]
         d = json.loads(self.ask("/api/open", path=film)[1])
         self.assertEqual((d["sample"], d["history"]["current"], len(d["history"]["versions"])), (True, 3, 3))
@@ -586,7 +589,7 @@ class Server(Base):
         self.assertEqual(json.loads(self.ask("/api/tour", {})[1])["video"], film)
         self.assertEqual(notes.load(film)[0][0]["text"], "mine")      # seeing the tour again keeps what you did
         self.ask("/api/tour", {"done": True})
-        self.assertEqual(self.ask("/api/tour"), (200, b'{"seen": true}'))
+        self.assertTrue(json.loads(self.ask("/api/tour")[1])["seen"])
 
     def test_a_new_version_is_told_and_can_wait(self):
         self.assertEqual([update.number(x) for x in ("v0.10.0", "0.9.1", "v1.0.0-beta", "", None, 3)], [(0, 10, 0), (0, 9, 1), None, None, None, None])
@@ -606,7 +609,7 @@ class Server(Base):
         self.assertTrue(json.loads(self.ask("/api/update")[1])["on"])
         self.assertFalse(json.loads(self.ask("/api/update", {"on": False})[1])["on"])
         self.assertFalse(json.loads(self.ask("/api/update")[1])["on"])
-        self.assertEqual(self.ask("/api/tour"), (200, b'{"seen": true}'))
+        self.assertTrue(json.loads(self.ask("/api/tour")[1])["seen"])
 
     def test_the_star_is_asked_for_once(self):
         self.assertTrue(json.loads(self.ask("/api/update")[1])["star"])
