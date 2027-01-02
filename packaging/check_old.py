@@ -3,7 +3,7 @@ On a Windows computer without Cutwillow on it, with Edge and the playwright pack
 python packaging/check_old.py <the older version, such as 0.5.3> dist/Cutwillow-Setup.exe <the version in that installer>
 GitHub's answer about the newest release is pretended; nothing is published."""
 import base64, hashlib, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error, sync_playwright
 
 old, setup, new = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3]
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -64,6 +64,19 @@ def picture(page, name):
     print(f"@@{old}-{name} {base64.b64encode(page.screenshot(type='jpeg', quality=60)).decode()}", flush=True)
 
 
+def until(page, what, seconds=30):
+    """Wait for something in the page. Playwright's own way needs eval, which the page rightly forbids."""
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if page.evaluate(what):
+                return
+        except Error:      # it is just opening again
+            pass
+        page.wait_for_timeout(300)
+    raise SystemExit(f"Waited {seconds} seconds for this, and it didn't happen: {what}")
+
+
 OPEN = "typeof info !== 'undefined' && !!info?.history"
 MINE = "JSON.stringify({ versions: info.history.versions.map(x => [x.number, x.summary, x.prompts, x.sha256]), notes: info.notes.map(n => [n.id, n.text, n.seconds]), name: info.name })"
 os.environ["CUTWILLOW_NO_WINDOW"] = "1"      # its window is opened here instead
@@ -87,7 +100,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, sync_playwrig
     page.route("https://api.github.com/**", lambda r: r.fulfill(status=200, body=latest, headers={"Access-Control-Allow-Origin": "*", "Content-Type": "application/json"}))
     address = start() + "&video=" + urllib.parse.quote(film)
     page.goto(address)      # the very first time: the tour
-    page.wait_for_function(OPEN)
+    until(page, OPEN)
     page.wait_for_timeout(3000)
     page.keyboard.press("Escape")
     page.wait_for_timeout(1000)
@@ -96,10 +109,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, sync_playwrig
     page.keyboard.press("n")
     page.fill("#noteText", "The sea is too quiet here")
     page.keyboard.press("Control+Enter")
-    page.wait_for_function("info.notes.length === 1")
+    until(page, "info.notes.length === 1")
     mine = page.evaluate(MINE)
     page.goto(address)      # the next day
-    page.wait_for_function(OPEN)
+    until(page, OPEN)
     page.wait_for_timeout(5000)
     picture(page, "1-old")
     told = page.evaluate("document.querySelector('#news') && !document.querySelector('#news').hidden ? document.querySelector('#news').innerText : null")
@@ -112,7 +125,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, sync_playwrig
         now.click()
         page.wait_for_timeout(1500)
         picture(page, "2-update-now")
-        page.wait_for_function(f"typeof updates !== 'undefined' && updates?.version === '{new}'", timeout=300_000)
+        until(page, f"typeof updates !== 'undefined' && updates?.version === '{new}'", 300)
         print(f"RESULT {old}: Update now installed {new} and the window came back by itself after {time.time() - began:.0f} seconds")
     else:
         if told:
@@ -123,7 +136,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, sync_playwrig
         page.goto("about:blank")
         run(setup)      # the person opens the file they downloaded
         page.goto(start() + "&video=" + urllib.parse.quote(film))
-    page.wait_for_function(OPEN, timeout=60_000)
+    until(page, OPEN, 60)
     page.locator("#newsDialog").wait_for(timeout=15_000)
     page.wait_for_timeout(1000)
     picture(page, "3-new")
@@ -137,7 +150,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, sync_playwrig
     picture(page, "4-tour")
     page.keyboard.press("Escape")
     page.reload()
-    page.wait_for_function(OPEN)
+    until(page, OPEN)
     page.wait_for_timeout(4000)
     assert not page.locator("#newsDialog").is_visible() and not page.locator("#news").is_visible(), "asked again"
     assert not wrong, wrong
