@@ -172,6 +172,8 @@ def run(args):
         for n, why in failed:
             print(f"Don't repeat what failed in V{n}: {why}")
         for n, older, v in history.taken_out(path):
+            if v.get("base"):
+                print(f"V{n} was made from V{v['base']}, so the edits of the versions between them aren't in it. Use the project files that were saved with V{v['base']}.")
             if v["tool"] == "captions":
                 print(f"V{n} is V{older} with captions put on by Cutwillow, and they must stay. Work from this file, or put the same words on again after rendering. 'captions' with this video and {n} prints them.")
             else:

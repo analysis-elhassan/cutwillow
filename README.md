@@ -113,9 +113,9 @@ Under a broken rule, **It's fine here** accepts it for that version.
 
 **Cut silences**, under **Quick edits** below the video, shows the pauses longer than half a second, one second or two. Untick the ones you want to keep, and play the result before you decide. Cutwillow keeps your video as a version if it isn't one yet, then writes a new file and saves it as the next version; the video you had doesn't change. It needs no AI and works on your computer. The whole video is written again, so a one-hour video can take a quarter of an hour or more, and only its first sound track is kept. A pause with other sound in it, such as loud traffic, isn't found.
 
-### Adding captions
+### Automatic captions
 
-**Add captions**, also under **Quick edits**, writes down what is said, on your computer. Read every line, click one to hear it, and type over what is wrong. Yellow words are the ones it was unsure about; others can be wrong too. If words are missing, stop where they begin and press **Add a missing line**. Choose a size and a place, and Cutwillow writes a new file with the captions on the picture and saves it as the next version. Your video before that doesn't change, and **Correct captions** lets you fix the words again later. **Save as a subtitle file** writes an `.srt` file for YouTube and other programs.
+**Automatic captions**, also under **Quick edits**, writes down what is said, on your computer. Read every line, click one to hear it, and type over what is wrong. Yellow words are the ones it was unsure about; others can be wrong too. If words are missing, stop where they begin and press **Add a missing line**. Then open **Style** and click one of the six styles to see it on your own video. Some show the word that is being spoken, or one word at a time. **Change this style** has the font, colors, movement, size and place, and your style is remembered for the next video. When you are ready, Cutwillow writes a new file with the captions on the picture and saves it as the next version. Your video before that doesn't change, and **Correct captions** lets you fix the words or change the style again later. **Save as a subtitle file** writes an `.srt` file for YouTube and other programs.
 
 It was tested in English, Spanish, Portuguese, German, Indonesian, Turkish, French, Arabic and Urdu. In our tests about one word in ten was wrong in English and Spanish, and more in the others. For those, a button offers a larger speech model: a download of 190 MB from huggingface.co, once. Cutwillow checks that it is exactly the file it was tested with. Nothing about your video is sent.
 
@@ -152,4 +152,4 @@ Cutwillow is an independent project. The idea of version control for AI-edited v
 
 Cutwillow uses FFmpeg, licensed under the LGPL version 3, as a separate program. Its [source code](https://github.com/FFmpeg/FFmpeg/tree/7adfbe40dc) is also attached to each release.
 
-The Talk button and captions use whisper.cpp and OpenAI's Whisper model, both MIT. See [THIRD-PARTY.md](THIRD-PARTY.md).
+The Talk button and captions use whisper.cpp and OpenAI's Whisper model, both MIT. The caption fonts are under the SIL Open Font License. See [THIRD-PARTY.md](THIRD-PARTY.md).

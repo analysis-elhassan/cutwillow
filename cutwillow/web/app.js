@@ -61,7 +61,7 @@ const act = (p, body) => call(p, { path: info.path }, body);
 /* ---------- versions: which one is showing, and how they follow from each other ---------- */
 const all = () => info?.history?.versions || [];
 const ver = n => all().find(x => x.number === n);
-const parent = x => ver(x.kind === "restore" ? x.from : x.number - 1);      // after going back to V1, the next version follows V1
+const parent = x => ver(x.kind === "restore" ? x.from : x.base || x.number - 1);      // after going back to V1, the next version follows V1. base: a quick edit made on an older version
 function chain(x) {      // a version and everything it was built on, newest first
   const out = [];
   for (; x && !out.includes(x); x = parent(x)) out.push(x);
@@ -288,7 +288,7 @@ $("focusBtn").onclick = togglePanels;
 function render() {
   $("quick").hidden = !info.tools || !canWrite();
   $("cutBtn").setAttribute("aria-pressed", !!quiet);
-  $("captionBtn").hidden = !info.captions; $("captionBtn").setAttribute("aria-pressed", !!words); $("captionBtn").lastChild.textContent = info.history?.captioned?.exact ? "Correct captions" : "Add captions";
+  $("captionBtn").hidden = !info.captions; $("captionBtn").setAttribute("aria-pressed", !!words); $("captionBtn").lastChild.textContent = info.history?.captioned?.exact ? "Correct captions" : "Automatic captions";
   renderTop(); renderTree(); renderCompare(); renderStrip(); renderStory(); renderTray(); showInk(); showPlaces(); askRules(); askChecks();
 }
 
@@ -535,7 +535,7 @@ function message() {
   const open = openNotes(), h = info.history, x = me(), failed = all().filter(y => y.mark === "bad" && y.why && y !== x);
   return `Please make a new version of "${info.name}" in "${info.folder}"${x ? ` (V${x.number} of ${h.title})` : ""}.
 ${open.length ? `Apply ${open.length === 1 ? "this open note" : `these ${open.length} open notes`}. Stills are in "${info.notesFolder}".\n` : ""}${open.map(n => `- ${fmt(n.at)} (note ${n.id}): ${n.text.replace(/\s*\n+\s*/g, " ")}${n.own ? "" : ` (written on V${n.version} at ${fmt(n.seconds)})`}${n.drawing ? " (I drew on the still to show where)" : ""}\n`).join("")}${undone().map(e => `- Undo only this change: ${e.text}${e.by === x ? "" : ` (from V${e.by.number}, with the time it had there)`}\n`).join("")}${brokenRules().map(r => `- Put this right, V${x.number} broke my rule: ${r.title}${r.small ? ` (${r.small.charAt(0).toLowerCase() + r.small.slice(1)})` : ""}\n`).join("")}${undone().length ? "Keep every other edit, also later ones, and move them with the video. Captions must stay on their words, and a part that comes back needs captions too if the rest has them.\n" : ""}Keep everything else exactly as it is.
-${(h?.takenOut || []).map(t => `V${t.number} is V${t.from} ${!t.cuts ? "with captions put on by Cutwillow, and they must stay. Work from this file, or put the same words on again after rendering; the guide below says how to print them" : `with silences cut by Cutwillow, and they must stay out. Work from this file, or cut these parts of V${t.from} again after rendering: ${t.cuts.map(([p, q]) => `${fmt(p)}-${fmt(q)}`).join(", ")}`}\n`).join("")}${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}${holding().length ? `\nMy rules, for every version:\n${holding().map(r => `- ${r.ask}\n`).join("")}` : ""}
+${(h?.takenOut || []).map(t => `${t.base ? `V${t.number} was made from V${t.base}, so the edits of the versions between them aren't in it. Use the project files that were saved with V${t.base}.\n` : ""}V${t.number} is V${t.from} ${!t.cuts ? "with captions put on by Cutwillow, and they must stay. Work from this file, or put the same words on again after rendering; the guide below says how to print them" : `with silences cut by Cutwillow, and they must stay out. Work from this file, or cut these parts of V${t.from} again after rendering: ${t.cuts.map(([p, q]) => `${fmt(p)}-${fmt(q)}`).join(", ")}`}\n`).join("")}${failed.map(y => `Don't repeat what failed in V${y.number}: ${y.why}\n`).join("")}${holding().length ? `\nMy rules, for every version:\n${holding().map(r => `- ${r.ask}\n`).join("")}` : ""}
 Render to a new file in the same folder and don't overwrite the original. Then keep it as a version with Cutwillow.
 Run this first for the exact commands (in PowerShell, put & in front): ${info.command} guide
 ${h ? `This video's history key is "${h.key}".` : "This video has no history yet, so save the original first with --new."}`;
@@ -984,6 +984,9 @@ function silenceStory() {
         line("Play", () => { quiet.skip = false; quiet.until = Math.min(h.duration, q + 1); seek(Math.max(0, p - 1)); v.play().catch(() => {}); renderTray(); }, { ariaLabel: `Play the pause at ${short(p)}` }));
     })].filter(Boolean);
 }
+/* What happens to the versions there are, before a quick edit. It may be made on an older one than the newest. */
+const staying = (x, last, what) => x === last ? `${isFirst(x) ? "Your original" : named(x)} stays exactly as it is.`
+  : `You are on ${named(x)}. ${what} V${x.number}, and the result is saved as your newest version. All your versions stay as they are.`;
 function silenceTray() {
   const x = ver(info.history?.current), last = all().at(-1), n = quiet.heard && !quiet.heard.why ? cuts().length : 0, close = el("button", { textContent: "Cancel", onclick: closeSilence });
   const gold = (text, onclick, off = false) => el("button", { className: "gold wide", textContent: text, onclick, disabled: off });
@@ -1003,8 +1006,7 @@ function silenceTray() {
     const first = (last?.number || info.histories.find(h => h.key === quiet.into)?.latest || 0) + 1;
     return [into, el("p", { textContent: first === 1 && isNew() ? "Your original is kept first, so you can always go back." : `This video is kept as V${first} first, so you can always go back.` }), cut(first + 1), acts].filter(Boolean);
   }
-  if (x !== last) return [el("p", { textContent: `V${x.number} isn't the newest version. Bring it back first, then cut its silences.` }), gold(`Bring back V${x.number}`, () => bringBack(x)), acts];
-  return [el("p", { textContent: `${isFirst(x) ? "Your original" : named(x)} stays exactly as it is.` }), cut(x.number + 1), acts];
+  return [el("p", { textContent: staying(x, last, "The silences are cut from") }), cut(last.number + 1), acts];
 }
 function skipSilence() {
   if (!quiet) return;
@@ -1046,9 +1048,8 @@ async function followCut(mine) {
 }
 
 /* ---------- captions: written down on this computer, checked by the person, then put on the picture ---------- */
-let words = null;      // while it is open: { path, language, said, lines, part, size, under, adding, until, into, touched, better }
+let words = null;      // while it is open: { path, language, said, lines, part, style, tab, detail, chosen, under, adding, until, into, touched, better }
 const LANGUAGES = { en: "English", ar: "Arabic", fr: "French", de: "German", id: "Indonesian", pt: "Portuguese", es: "Spanish", tr: "Turkish", ur: "Urdu" };
-const SIZES = { small: 0.058, medium: 0.076, large: 0.096 }, LETTERS = 1.33;      // like captions.py; there the size is the height of a line, 1.33 times that of its letters
 const drafts = new Map(), draftId = () => info.path + "\n" + info.stamp;      // closed without saving: corrections are still here the next time
 const improves = language => language && !["en", "es"].includes(language);      // the larger model is for the others
 const drawWords = () => { renderStrip(); renderStory(); renderTray(); showCaption(); };
@@ -1064,14 +1065,15 @@ function closeWords() {
   v.pause(); leaveWords(); render();
 }
 async function openWords() {
+  try { await getLooks(); } catch (e) { return status(e.message); }
   if (pendingAt !== null && ($("noteText").value.trim() || shapes.length)) return status("Save or cancel your note first.");
   cancelNote(); v.pause(); sel = null;
-  const on = info.history?.captioned, id = draftId(), mine = words = drafts.get(id) || { path: info.path, id, language: "auto", said: null, lines: [], part: 0, size: "medium", place: "bottom", adding: false, until: 0, into: "", touched: false, better: null };
+  const on = info.history?.captioned, id = draftId(), mine = words = drafts.get(id) || { path: info.path, id, language: "auto", said: null, lines: [], part: 0, style: null, tab: "words", detail: false, chosen: {}, adding: false, until: 0, into: "", touched: false, better: null };
   drafts.set(id, mine);
-  mine.until = 0;
+  mine.until = 0; mine.style ||= { ...looks.last }; mine.tab = "words"; mine.detail = false;
   if (on?.exact && !mine.under) {      // its own captions: correct them, on the picture without them
     const c = ver(on.number).captions;
-    Object.assign(mine, { under: on.under, said: {}, language: c.language || "auto", size: c.size, place: c.place || "bottom", lines: c.lines.map(x => ({ ...x, unsure: [] })) });
+    Object.assign(mine, { under: on.under, said: {}, language: c.language || "auto", style: c.style || { ...fresh("highlight"), size: c.size, place: c.place || "bottom" }, lines: c.lines.map(x => ({ ...x, heard: wordsOf(x.text), unsure: [] })) });
   }
   render();
   if (mine.under) load();
@@ -1091,7 +1093,7 @@ async function listen(mine) {
     for (;;) {
       const r = await call("api/captions", { path: mine.path, language });
       if (!still()) return;
-      if (r.state === "done") { mine.said = r; mine.lines = r.lines; mine.language = r.language || language; break; }
+      if (r.state === "done") { mine.said = r; mine.lines = r.lines.map(x => ({ ...x, heard: wordsOf(x.text) })); mine.language = r.language || language; break; }
       if (r.state !== "working") { mine.said = { why: r.why || "Stopped." }; break; }
       mine.part = r.part;
       const bar = $("request").querySelector("progress");
@@ -1102,14 +1104,10 @@ async function listen(mine) {
   drawWords();
 }
 const captionAt = t => words?.lines.find(x => x.text.trim() && t >= x.start - 0.01 && t < x.end);
-/* On the picture, where and how large the saved video will have it. */
+/* On the picture, the way the saved video will have it. */
 function showCaption() {
-  const x = captionAt(v.currentTime), box = $("caption");
-  box.hidden = !x;
-  if (!x) return;
-  const w = $("picB").clientWidth, h = $("picB").clientHeight, big = Math.min(w, h) * SIZES[words.size];
-  if (box.firstChild.textContent !== x.text) box.firstChild.textContent = x.text;
-  Object.assign(box.style, { fontSize: big / LETTERS + "px", lineHeight: big + "px", left: w / 16 + "px", right: w / 16 + "px", top: "auto", bottom: "auto", [words.place]: h * (w > h ? 0.07 : 0.16) + "px" });
+  const x = captionAt(v.currentTime), pic = $("picB");
+  paintCaption($("caption"), x, v.currentTime, words?.style, pic.clientWidth, pic.clientHeight, { still: v.paused });
 }
 new ResizeObserver(showCaption).observe($("picB"));
 function hear(x) { words.until = x.end; seek(x.start + 0.01); v.play().catch(() => {}); }
@@ -1132,7 +1130,7 @@ function wordLine(x, i) {
   if (x.mine) box.dataset.empty = "Type the missing words";
   row.dataset.line = i; row.dataset.a = x.start; row.dataset.b = x.end;
   box.onfocus = () => hear(x);
-  box.oninput = () => { x.text = box.textContent.replace(/\s+/g, " ").trim(); x.unsure = []; x.fixed = words.touched = true; if (x.mine) { x.end = lasts(x); row.dataset.b = x.end; } showCaption(); };
+  box.oninput = () => { x.text = box.textContent.replace(/\s+/g, " ").trim(); retime(x); x.unsure = []; x.fixed = words.touched = true; if (x.mine) { x.end = lasts(x); x.times = null; row.dataset.b = x.end; } showCaption(); };
   box.onblur = () => { if (x.mine && !x.text && words) { words.lines = words.lines.filter(y => y !== x); setTimeout(() => words && drawWords()); return; } if (!x.fixed) return; x.fixed = false; box.replaceChildren(x.text); if (words) { renderStrip(); renderTray(); } };
   box.onkeydown = e => {
     if (e.key === "Enter") { e.preventDefault(); const next = $("story").querySelector(`[data-line="${i + 1}"] .say`); if (next) next.focus(); else box.blur(); }
@@ -1154,10 +1152,149 @@ function addLine() {
   const box = $("story").querySelector(`[data-line="${words.lines.indexOf(x)}"] .say`);
   box.scrollIntoView({ block: "center" }); box.focus();
 }
+/* ---------- caption styles: what is drawn here is what styles.py writes into the video. A change in one needs the same in the other ---------- */
+let looks = null;      // the table from styles.py: { styles, fonts, moves, sizes, places, row, tall, linger, last }
+async function getLooks() {
+  if (looks) return;
+  const t = await call("api/captions/styles");
+  for (const [id, f] of Object.entries(t.fonts)) document.fonts.add(new FontFace(f.family, `url(/fonts/${id}.ttf)`, { ascentOverride: f.up * 100 + "%", descentOverride: f.down * 100 + "%", lineGapOverride: "0%" }));
+  looks = t;
+}
+const fresh = base => { const { font, color, accent, move } = looks.styles[base]; return { base, font, color, accent, move, size: "medium", place: "bottom" }; };
+const isArabic = () => words.lines.some(x => /[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]/.test(x.text));
+/* The font that has the letters of these words. */
+const fontFor = (style, arabic = isArabic()) => looks.fonts[style.font].arabic === arabic ? style.font : looks.fonts[style.font].other;
+const isLight = c => 0.3 * parseInt(c.slice(1, 3), 16) + 0.59 * parseInt(c.slice(3, 5), 16) + 0.11 * parseInt(c.slice(5), 16) > 140;
+const wordsOf = text => text.split(/\s+/).filter(Boolean);
+/* Times for words that have none: a longer word takes longer. */
+function spreadWords(list, start, end) {
+  const size = list.reduce((n, w) => n + w.length + 1, 0);
+  let at = start;
+  return list.map(w => { const from = at; at += (end - start) * (w.length + 1) / size; return [from, at]; });
+}
+const timesOf = x => { const list = wordsOf(x.text); return x.times?.length === list.length ? x.times : spreadWords(list, x.start, x.end); };
+/* After a correction: words that stayed keep their time, and the new ones share what is between them. */
+function retime(x) {
+  if (!x.times) return;
+  x.first ||= { list: x.heard || [], times: x.times };
+  const { list, times } = x.first, now = wordsOf(x.text), n = list.length, m = now.length;
+  if (!m || m === n || !n) { if (m === n) x.times = times; return; }
+  let p = 0, q = 0;
+  while (p < Math.min(n, m) && list[p] === now[p]) p++;
+  while (q < Math.min(n, m) - p && list[n - 1 - q] === now[m - 1 - q]) q++;
+  const from = () => p ? times[p - 1][1] : x.start, to = () => q ? times[n - q][0] : x.end;
+  while ((p || q) && m - p - q > 0 && to() - from() < 0.1 * (m - p - q)) { if (p) p--; if (q) q--; }
+  x.times = [...times.slice(0, p), ...(m - p - q > 0 ? spreadWords(now.slice(p, m - q), from(), to()) : []), ...times.slice(n - q)];
+}
+const ruler = document.createElement("canvas").getContext("2d");
+const asSaid = (style, list) => looks.styles[style.base].caps ? list.map(w => w.toLocaleUpperCase(words.language === "tr" ? "tr" : "en")) : list;
+/* The size of the letters, of a picture this large. A very long word is written smaller. */
+function letterSize(list, style, w, h, arabic) {
+  const s = looks.styles[style.base], f = looks.fonts[fontFor(style, arabic)], em = Math.min(w, h) * s.em * f.grow * looks.sizes[style.size] * (w > h ? 1 : looks.tall);
+  return Math.min(em, looks.row * w / (f.wide * (s.caps ? 1.25 : 1)) / Math.max(1, ...list.map(x => [...x].length)));
+}
+/* How many words go on each row: as few rows as possible, about equally long. */
+function rowsOf(x, style, w, h) {
+  const list = wordsOf(x.text), said = asSaid(style, list);
+  ruler.font = `100px "${looks.fonts[fontFor(style)].family}"`;
+  const most = looks.row * w / letterSize(list, style, w, h) * 100, wide = said.map(t => ruler.measureText(t).width), space = ruler.measureText(" ").width;
+  const fill = most => { const out = [0]; let at = 0; for (const n of wide) { if (out.at(-1) && at + space + n > most) { out.push(0); at = 0; } at += (out.at(-1) ? space : 0) + n; out[out.length - 1]++; } return out; };
+  const rows = fill(most).length;
+  let low = Math.max(...wide) - 1, high = most;
+  for (let i = 0; i < 14; i++) { const half = (low + high) / 2; if (fill(half).length <= rows) high = half; else low = half; }
+  return fill(high);
+}
+/* One caption at one moment. box fills the picture. how: { still: no coming in, em, rows, arabic } */
+function paintCaption(box, x, t, style, w, h, how = {}) {
+  box.hidden = !x;
+  if (!x) return;
+  const s = looks.styles[style.base], arabic = how.arabic ?? isArabic(), id = fontFor(style, arabic), f = looks.fonts[id], list = wordsOf(x.text), times = timesOf(x), em = how.em || letterSize(list, style, w, h, arabic), high = em * (f.up + f.down);
+  const last = times.length - 1, until = i => i < last ? times[i + 1][0] : x.end;
+  let a = x.start, b = x.end, one = -1;
+  if (s.words === "one") {
+    one = times.findIndex((y, i) => t >= y[0] - 0.011 && t < Math.min(until(i), y[1] + looks.linger));
+    if (one < 0) return void (box.hidden = true);
+    a = times[one][0]; b = Math.min(until(one), times[one][1] + looks.linger);
+  }
+  const key = [x.text, JSON.stringify(style), id, w, h, em, one, document.fonts.check(`20px "${f.family}"`)].join("\n"), edge = isLight(style.color) ? "#000" : "#fff";
+  if (box.dataset.key !== key) {      // the words are only built again when they change, not for every picture
+    box.dataset.key = key;
+    const said = asSaid(style, list).map((textContent, i) => el("span", { className: "w" }, el("b", { textContent }), s.words === "box" ? el("i") : "")), rows = [];
+    let at = 0;
+    for (const n of one >= 0 ? [1] : how.rows || rowsOf(x, style, w, h)) { rows.push(el("div", { dir: "auto" }, el("span", {}, ...said.slice(one >= 0 ? one : at, (one >= 0 ? one : at) + n).flatMap((y, i) => i ? [" ", y] : [y]), s.band ? el("i") : ""))); at += n; }
+    const all = el("div", { className: "cap" }, ...rows);
+    Object.assign(all.style, { font: `${em}px/${high}px "${f.family}", sans-serif`, color: style.color, textShadow: s.band || s.outline ? "none" : `${em * 0.05}px ${em * 0.05}px 0 ${edge}`, webkitTextStroke: s.outline ? `${em * 0.22}px ${edge}` : "", transformOrigin: style.place === "middle" ? "center" : style.place });
+    all.style.setProperty("--pad", em * (s.band ? -0.18 : -0.15) + "px");
+    all.style.setProperty("--back", s.band ? (edge === "#000" ? "#101010b7" : "#f4f4f4b7") : style.accent);
+    box.replaceChildren(all);
+    const side = h * (w > h ? 0.07 : 0.16);
+    Object.assign(box.style, { alignItems: { bottom: "flex-end", middle: "center", top: "flex-start" }[style.place], padding: how.em ? 0 : `${side}px 0` });
+  }
+  const all = box.firstChild, now = t - a, left = b - t;
+  let seen = 1, move = "";
+  if (!how.still) {
+    if (style.move === "fade") seen = Math.min(1, now / 0.14, left / 0.1);
+    if (style.move === "pop") { seen = Math.min(1, now / 0.05); move = `scale(${now < 0.09 ? 0.7 + 4 * Math.max(0, now) : now < 0.16 ? 1.06 - (now - 0.09) / 0.07 * 0.06 : 1})`; }
+    if (style.move === "slide") { seen = Math.min(1, now / 0.11, left / 0.08); move = `translateY(${(style.place === "top" ? -1 : 1) * high / 2 * (1 - Math.min(1, Math.max(0, now) / 0.13))}px)`; }
+  }
+  all.style.opacity = Math.max(0, seen); all.style.transform = move;
+  if (s.words === "line" || one >= 0) return;
+  [...all.querySelectorAll(".w")].forEach((y, i) => {
+    const on = t >= times[i][0] - 0.001 && t < until(i);
+    if (s.words === "build") y.style.opacity = t < times[i][0] ? 0 : how.still ? 1 : Math.min(1, (t - times[i][0]) / 0.07);
+    else if (s.words === "color") y.style.color = on ? style.accent : "";
+    else { y.style.color = on ? (isLight(style.accent) ? "#111" : "#fff") : ""; y.lastChild.hidden = !on; }
+  });
+}
+/* The caption on screen, or the nearest one, played once to show the style. */
+function showStyle() {
+  const t = v.currentTime, some = words.lines.filter(x => x.text.trim()), far = x => t < x.start ? x.start - t : Math.max(0, t - x.end), x = captionAt(t) || some.sort((p, q) => far(p) - far(q))[0];
+  if (x) hear(x);
+}
+const pressed = (b, on) => { b.setAttribute("aria-pressed", on); return b; };
+/* Change the style, draw the same panel again, and keep the place in it. */
+function setStyle(change, play = true) {
+  words.style = { ...words.style, ...change }; words.chosen[words.style.base] = words.style;
+  const box = $("story"), top = box.scrollTop, label = document.activeElement?.ariaLabel;
+  renderStory(); box.scrollTop = top;
+  if (label) [...box.querySelectorAll("[aria-label]")].find(x => x.ariaLabel === label)?.focus({ preventScroll: true });
+  if (play) showStyle(); else showCaption();
+}
+function styleTiles() {
+  const arabic = isArabic(), sample = { text: arabic ? "قل كل كلمة" : "Say every word", start: 0, end: 2.4, times: [[0, 0.6], [0.6, 1.2], [1.2, 1.8]] }, drawn = [];
+  const tiles = Object.entries(looks.styles).map(([base, s]) => {
+    const on = words.style.base === base, style = { ...(on ? words.style : words.chosen[base] || fresh(base)), place: "middle" }, pic = el("span", { className: "capbox" }), f = looks.fonts[fontFor(style, arabic)];
+    drawn.push(t => paintCaption(pic, sample, t, style, 160, 66, { em: (base === "one" ? 30 : 15) * f.grow * (arabic && base !== "one" ? 1.15 : 1), rows: [3], arabic, still: t === 0.7 }));
+    return pressed(el("button", { className: "tile", ariaLabel: s.label, onclick: () => setStyle({ ...(words.chosen[base] || fresh(base)), size: words.style.size, place: words.style.place }) }, el("span", { className: "pv" }, pic), s.label), on);
+  });
+  const grid = el("div", { className: "tiles" }, ...tiles), calm = matchMedia("(prefers-reduced-motion: reduce)").matches, began = performance.now();
+  const draw = now => { for (const d of drawn) d(calm ? 0.7 : ((now - began) / 1000 + 0.7) % 2.6); if (!calm && grid.isConnected) requestAnimationFrame(draw); };
+  setTimeout(() => draw(performance.now()));
+  return [grid, el("button", { className: "line restyle", onclick: () => { words.detail = true; words.chosen[words.style.base] = words.style; renderStory(); $("story").scrollTop = 0; } }, "Change this style", el("span", { textContent: "›", ariaHidden: "true" })),
+    el("p", { className: "meta", textContent: "Font, colors, movement, size and place. Your style is remembered for the next video." })];
+}
+const COLORS = { White: "#ffffff", Black: "#111111", Yellow: "#ffd84d", Green: "#a9d46f", Blue: "#6cc6ff", Coral: "#ff8f78" };
+function styleDetail() {
+  const style = words.style, s = looks.styles[style.base], font = fontFor(style);
+  const part = (name, ...x) => el("div", { className: "opt", role: "group", ariaLabel: name }, el("h3", { textContent: name }), ...x);
+  const pick = (name, what, labels) => part(name, el("div", { className: "seg" }, ...Object.entries(labels).map(([id, label]) => pressed(el("button", { textContent: label, ariaLabel: `${name}: ${label}`, onclick: () => setStyle({ [what]: id }, what === "move") }), style[what] === id))));
+  const colors = (name, what) => {
+    const own = !Object.values(COLORS).includes(style[what]), any = el("input", { type: "color", value: style[what], ariaLabel: `${name}: another color`, title: "Another color", oninput: () => { words.style = { ...words.style, [what]: any.value }; showCaption(); }, onchange: () => setStyle({ [what]: any.value }, false) });
+    return part(name, el("div", { className: "colors" }, ...Object.entries(COLORS).map(([label, c]) => { const b = pressed(el("button", { title: label, ariaLabel: `${name}: ${label}`, onclick: () => setStyle({ [what]: c }, false) }), style[what] === c); b.style.background = c; return b; }), el("label", { className: own ? "any own" : "any" }, any, own ? "" : "+")));
+  };
+  const fonts = el("div", { className: "fonts" }, ...Object.entries(looks.fonts).filter(([, f]) => f.arabic === looks.fonts[font].arabic).map(([id, f]) => {
+    const b = pressed(el("button", { textContent: f.label, ariaLabel: `Font: ${f.label}`, onclick: () => setStyle({ font: id }, false) }), id === font);
+    b.style.font = `${16 * f.grow}px/1.2 "${f.family}"`;
+    return b;
+  }));
+  return [el("button", { className: "back", textContent: "‹ All styles", onclick: () => { words.detail = false; renderStory(); } }), part("Font", fonts), colors("Letters", "color"),
+    s.words === "color" || s.words === "box" ? colors(s.words === "box" ? "Box behind the spoken word" : "The word being spoken", "accent") : null,
+    pick("How captions come in", "move", { none: "At once", fade: "Fade", pop: "Pop", slide: "Slide" }), pick("Size", "size", { small: "Small", medium: "Medium", large: "Large" }), pick("Place", "place", { bottom: "Bottom", middle: "Middle", top: "Top" })].filter(Boolean);
+}
 function wordsStory() {
   const on = info.history?.captioned, title = t => el("h2", { textContent: t }), text = t => el("p", { className: "meta", role: "status", textContent: t }), free = el("span", { className: "free", textContent: "Free, on this computer" }), s = words.said;
   if (words.adding) return [title("Adding the captions"), text("Cutwillow is writing the video with captions. A long video takes a while; you can keep working."), free];
-  if (on && !on.exact) return [title("Add captions"), text(`This video already has the captions from V${on.number}. New ones would cover them. To change the words, bring back V${on.number} first.`)];
+  if (on && !on.exact) return [title("Automatic captions"), text(`This video already has the captions from V${on.number}. New ones would cover them. To change the words or the style, open V${on.number}. Silences that were cut after it have to be cut again.`)];
   const pick = el("select", { id: "spoken", onchange: () => {
     if (words.touched && !confirm("Write the words down again? Your corrections will be replaced.")) { pick.value = words.language; return; }
     if (!s) act("api/captions/quit", { language: words.language }).catch(() => {});
@@ -1166,20 +1303,16 @@ function wordsStory() {
   pick.value = words.language;
   const spoken = el("label", { className: "spoken" }, "Spoken language", pick), slow = words.better?.have && words.language !== "en" && words.language !== "es";
   if (!s) return [title("Writing down the words"), text(slow ? "With the better words, 10 minutes of video can take 5 to 7 minutes or more. You can keep working." : "10 minutes of video takes about 1 to 2 minutes, or longer on an older computer. You can keep working."), free, spoken];
-  if (s.why) return [title("Add captions"), text(s.why), spoken, betterCard()].filter(Boolean);
-  const choose = (what, label, names) => {
-    const all = el("div", { className: "seg", role: "group", ariaLabel: label }, ...names.map(n => {
-      const b = el("button", { textContent: capital(n), onclick: () => { words[what] = n; for (const x of all.children) x.setAttribute("aria-pressed", x === b); showCaption(); } });
-      b.setAttribute("aria-pressed", words[what] === n);
-      return b;
-    }));
-    return all;
-  };
-  const hint = el("p", { className: "meta" }, "Click a line to hear it and fix it. ");
-  if (words.lines.some(x => x.unsure.length)) hint.append("Cutwillow isn't sure about the ", el("mark", { textContent: "yellow words" }), ", but others can be wrong too, so read every line. ");
+  if (s.why) return [title("Automatic captions"), text(s.why), spoken, betterCard()].filter(Boolean);
+  const tabs = el("div", { className: "seg tabs", role: "group", ariaLabel: "Words or style" }, ...[["words", "Words"], ["style", "Style"]].map(([id, textContent]) => pressed(el("button", { textContent, onclick: () => { words.tab = id; words.detail = false; v.pause(); renderStory(); $("story").scrollTop = 0; } }), words.tab === id)));
+  const top = [title(words.under ? "Correct the captions" : "Automatic captions"), tabs];
+  if (words.tab === "style") return [...top, ...(words.detail ? styleDetail() : styleTiles())];
+  const hint = el("p", { className: "meta" }, words.under ? "" : "Cutwillow wrote these words from the voice. ", "Click a line to hear it and fix it. ");
+  if (words.lines.some(x => x.unsure.length)) hint.append("It isn't sure about the ", el("mark", { textContent: "yellow words" }), ", but others can be wrong too, so read every line. ");
   else hint.append("Read every line before you save. ");
-  hint.append("Empty a line to leave it out. Is something missing? Stop the video where it begins and press Add a missing line.");
-  return [title(words.under ? "Correct the captions" : "Check the words"), hint, words.under ? null : spoken, words.under ? null : betterCard(), el("div", { className: "spoken" }, "Size", choose("size", "Size of the captions", Object.keys(SIZES))), el("div", { className: "spoken" }, "Place", choose("place", "Place of the captions", ["bottom", "top"])), ...words.lines.map(wordLine)].filter(Boolean);
+  hint.append("Empty a line to leave it out.");
+  const missing = el("div", { className: "missing" }, line("Add a missing line", addLine), el("small", { textContent: "Stop the video where the missing words begin." }));
+  return [...top, hint, ...words.lines.map(wordLine), missing, words.under ? null : spoken, words.under ? null : betterCard()].filter(Boolean);
 }
 /* The download for better words. Nothing is fetched before the button is pressed. */
 function betterCard() {
@@ -1216,27 +1349,28 @@ function wordsTray() {
   const x = ver(info.history?.current), last = all().at(-1), on = info.history?.captioned, close = el("button", { textContent: "Cancel", onclick: closeWords }), some = words.lines.some(y => y.text.trim());
   const gold = (text, onclick, off = false) => el("button", { className: "gold wide", textContent: text, onclick, disabled: off }), bar = () => el("progress", { max: 1, value: words.part, ariaLabel: "How much is done" });
   if (words.adding) return [el("p", { textContent: "The video you have stays exactly as it is." }), bar(), el("div", { className: "acts" }, line("Stop", () => act("api/captions/stop", {}).catch(e => status(e.message))))];
-  if (on && !on.exact) { close.textContent = "Close"; return [gold(`Bring back V${on.number}`, () => bringBack(ver(on.number))), el("div", { className: "acts" }, close)]; }
+  if (on && !on.exact) { close.textContent = "Close"; return [gold(`Open V${on.number}`, async () => { await watch(ver(on.number)); if (info.history?.captioned?.exact && !old) openWords(); }), el("div", { className: "acts" }, close)]; }
   if (!words.said) return [bar(), el("div", { className: "acts" }, close)];
   if (words.said.why) { close.textContent = "Close"; return [el("div", { className: "acts" }, close)]; }
-  const acts = el("div", { className: "acts" }, line("Add a missing line", addLine), line("Save as a subtitle file", saveSubtitles, { disabled: !some, title: "For YouTube and other programs. It goes next to your video." }), close);
+  const acts = el("div", { className: "acts" }, line("Save as a subtitle file", saveSubtitles, { disabled: !some, title: "For YouTube and other programs. It goes next to your video." }), close);
   const add = number => gold(`${words.under ? "Save the corrections" : "Add captions and save"} as V${number}`, addCaptions, !some);
   if (!x) {      // the video as it is now is kept first, by itself
     const into = follows(words.into, key => { words.into = key; renderTray(); });
     const first = (last?.number || info.histories.find(h => h.key === words.into)?.latest || 0) + 1;
     return [into, el("p", { textContent: first === 1 && isNew() ? "Your original is kept first, so you can always go back." : `This video is kept as V${first} first, so you can always go back.` }), add(first + 1), acts].filter(Boolean);
   }
-  if (x !== last) return [el("p", { textContent: `V${x.number} isn't the newest version. Bring it back first, then add captions.` }), gold(`Bring back V${x.number}`, () => bringBack(x)), acts];
-  return [el("p", { textContent: `${isFirst(x) ? "Your original" : named(x)} stays exactly as it is.` }), add(x.number + 1), acts];
+  return [el("p", { textContent: staying(x, last, "The captions go on") }), add(last.number + 1), acts];
 }
-const plain = () => words.lines.map(({ start, end, text }) => ({ start, end, text }));
+const plain = () => words.lines.filter(x => x.text.trim()).map(x => ({ start: x.start, end: x.end, text: x.text, times: timesOf(x), rows: rowsOf(x, words.style, v.videoWidth, v.videoHeight) }));
 async function saveSubtitles() {
   try { const r = await act("api/captions/file", { lines: plain() }); status(`Saved next to your video as ${r.name}`); } catch (e) { status(e.message); }
 }
 async function addCaptions() {
   const mine = words;
+  await document.fonts.load(`20px "${looks.fonts[fontFor(mine.style)].family}"`).catch(() => {});      // the rows are measured with it
+  const lines = plain();
   v.pause(); mine.adding = true; mine.part = 0; drawWords();
-  try { await call("api/captions/add", { path: mine.path }, { lines: plain(), size: mine.size, place: mine.place, language: mine.language, into: mine.into || null }); }
+  try { await call("api/captions/add", { path: mine.path }, { lines, style: mine.style, language: mine.language, into: mine.into || null }); }
   catch (e) { mine.adding = false; status(e.message); return words === mine && drawWords(); }
   followWords(mine);
 }
@@ -1245,7 +1379,7 @@ async function followWords(mine) {
   const r = await finished("api/captions/add", mine.path, part => { mine.part = part; const bar = words === mine && $("request").querySelector("progress"); if (bar) bar.value = part; });
   const here = words === mine;
   mine.adding = false;
-  if (r.state === "done") { drafts.delete(mine.id); if (here) await openMade(r.video); return; }
+  if (r.state === "done") { looks.last = { ...mine.style }; drafts.delete(mine.id); if (here) await openMade(r.video); return; }
   status(r.state === "stopped" ? "Stopped. No captions were added." : r.why || "The captions couldn't be added. Nothing was changed.");
   if (!here) return;
   info = await call("api/open", { path: mine.path, refresh: 1 }).catch(() => info);

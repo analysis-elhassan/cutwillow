@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as d:
             return r
         lines = wait("/api/captions")["lines"]
         assert "caption" in " ".join(x["text"] for x in lines).lower() and lines[0]["start"] > 0.8, f"the captions heard: {lines}"
-        made = wait("/api/captions/add", {"lines": [{k: x[k] for k in ("start", "end", "text")} for x in lines], "size": "medium", "language": "en", "place": "top"})["video"]
+        made = wait("/api/captions/add", {"lines": [{k: x[k] for k in ("start", "end", "text", "times")} for x in lines], "language": "en", "style": {"base": "box", "place": "top"}})["video"]
         assert "Captions added" in cli("log", os.path.dirname(spoken)) and "-->" in cli("captions", made), "adding captions"
         for page, want in (("/", b"Cutwillow"), ("/app.js", b"compare"), ("/icon.svg", b"<svg"), ("/api/update", b'"on": true'), ("/api/open", b'"current": 2')):
             q = urllib.parse.urlencode({"t": s["token"], "path": video})

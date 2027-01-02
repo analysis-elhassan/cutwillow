@@ -67,3 +67,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 The Windows app also includes Microsoft's Visual C++ runtime files, which whisper.cpp needs.
+
+## Fonts for captions
+
+These fonts come from https://github.com/google/fonts and are licensed under the SIL Open Font License, version 1.1. The license of each is beside it in `cutwillow/fonts`. One weight of each is included, and inside the files they have names that start with "CW", so that they never mix with fonts you installed yourself.
+
+- Montserrat: Copyright 2024 The Montserrat.Git Project Authors (https://github.com/JulietaUla/Montserrat.git)
+- Poppins: Copyright 2020 The Poppins Project Authors (https://github.com/itfoundry/Poppins)
+- Anton: Copyright 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont.git)
+- Baloo 2: Copyright 2019 The Baloo 2 Project Authors (https://github.com/EkType/Baloo2)
+- Bangers: Copyright 2010 The Bangers Project Authors (https://github.com/googlefonts/bangers)
+- Caveat: Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat)
+- Cairo: Copyright 2009 The Cairo Project Authors (https://github.com/Gue3bara/Cairo)
+- Lalezar: Copyright 2015 The Lalezar Project Authors (https://github.com/BornaIz/Lalezar)
+- Noto Nastaliq Urdu: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/nastaliq)

@@ -158,7 +158,35 @@ select { background:var(--panel); border:1px solid var(--line); border-radius:8p
 #tray .gold + .acts { margin-top:8px; }
 
 /* captions */
-#caption { position:absolute; display:flex; justify-content:center; text-align:center; font-family:"Segoe UI",system-ui,sans-serif; font-weight:700; color:#fff; paint-order:stroke fill; -webkit-text-stroke:.19em #000; text-wrap:balance; pointer-events:none; }
+.capbox { position:absolute; inset:0; display:flex; justify-content:center; text-align:center; pointer-events:none; overflow:hidden; }
+.capbox[hidden] { display:none; }
+.cap { isolation:isolate; white-space:nowrap; paint-order:stroke fill; stroke-linejoin:round; letter-spacing:normal; }
+.cap > div > span { display:inline-block; position:relative; }
+.cap .w { position:relative; }
+.cap b { font-weight:400; }
+.cap i { position:absolute; inset:var(--pad); background:var(--back); z-index:-1; }
+#story .tabs, #story .opt .seg { width:auto; }
+.tabs { margin:10px 0 14px; }
+.tiles { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.tile { border:2px solid transparent; border-radius:12px; background:var(--panel); padding:5px 5px 8px; display:block; text-align:center; font-size:14px; font-weight:600; }
+.tile[aria-pressed=true], .fonts [aria-pressed=true] { border-color:var(--leaf); }
+.pv { display:block; position:relative; height:66px; border-radius:8px; background:linear-gradient(#7fa9a0,#1f4a4a); margin-bottom:7px; }
+.restyle { display:flex; width:100%; min-height:42px; align-items:center; justify-content:space-between; margin-top:12px; font-weight:600; }
+.back { color:var(--leaf); font-weight:600; background:none; padding:4px 0; }
+.opt { margin-top:14px; }
+#story .opt h3 { margin:0 0 7px; }
+.tabs button, .opt .seg button { flex:1; padding:3px 4px; }
+.fonts { display:grid; grid-template-columns:repeat(3,1fr); gap:7px; }
+.fonts button { background:var(--panel); border:1.5px solid var(--line); border-radius:8px; height:42px; padding:0 4px; overflow:hidden; }
+.colors { display:flex; gap:10px; align-items:center; }
+.colors :is(button,.any) { width:28px; height:28px; min-width:0; min-height:0; flex:none; padding:0; border-radius:50%; box-shadow:0 0 0 1px var(--line); }
+.colors [aria-pressed=true], .colors .own, .colors .any:focus-within { box-shadow:0 0 0 2px var(--ink),0 0 0 4px var(--leaf); }
+.any { position:relative; display:flex; align-items:center; justify-content:center; color:var(--soft); cursor:pointer; overflow:hidden; }
+.any input { position:absolute; inset:-8px; width:44px; height:44px; border:0; padding:0; opacity:0; cursor:pointer; }
+.any.own input { opacity:1; }
+.missing { display:flex; align-items:center; gap:12px; margin:12px 0; }
+.missing button { flex:none; }
+.missing small { color:var(--soft); }
 .said { display:flex; gap:8px; align-items:flex-start; padding:5px 6px; margin:0 -6px; border-radius:10px; }
 .said.on { background:var(--panel); }
 .said time { flex:0 0 40px; padding-top:7px; color:var(--leaf); font-variant-numeric:tabular-nums; }

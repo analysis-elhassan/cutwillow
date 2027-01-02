@@ -1,7 +1,7 @@
 """The local helper behind the window. It only answers this computer, and only with the secret in the address."""
 import base64, json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import APP_NAME, VERSION, captions, check, history, library, notes, project, rules, sample, setup, silence, talk, update
+from . import APP_NAME, VERSION, captions, check, history, library, notes, project, rules, sample, setup, silence, styles, talk, update
 from .files import VIDEO, AppError, data_dir, is_video, probe, read_json, same_path, write_atomic, write_json
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -10,6 +10,7 @@ HOME = os.path.expanduser("~")
 PORTS = range(8791, 8811)      # Frame Notes uses 8790, so both can be open
 MAX_BODY = 25 * 1024 * 1024
 STATIC = {"/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml"}
+FONTS = {f"/fonts/{x}.ttf": x for x in styles.FONTS}
 
 
 def recent(add=None):
@@ -98,7 +99,7 @@ def describe(path):
             mine_history.update(rules=[], fine={}, paused=False, set=None, rulesDamaged=str(e))
         mine_history["notes"] = history.placed_notes(folder, past)
         mine_history["origin"] = history.origin(past)
-        mine_history["takenOut"] = [{"number": n, "from": older, "cuts": v.get("cuts")} for n, older, v in history.taken_out(path)]      # no cuts: it was captions
+        mine_history["takenOut"] = [{"number": n, "from": older, "cuts": v.get("cuts"), "base": v.get("base")} for n, older, v in history.taken_out(path)]      # no cuts: it was captions
         mine_history["captioned"] = history.captioned(path)
     try:
         sets = rules.sets()
@@ -222,6 +223,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "forbidden"})
         if self.command != "POST" and u.path in STATIC:
             return self.file(os.path.join(WEB, u.path[1:]), STATIC[u.path])
+        if self.command != "POST" and u.path in FONTS:
+            return self.file(styles.font_file(FONTS[u.path]), "font/ttf")
         if not secrets.compare_digest(q.get("t", "").encode(), app.token.encode()):
             return self.reply(403, f"Please open {APP_NAME} from its icon.".encode(), "text/plain")
         app.last_seen = max(app.last_seen, time.time())
@@ -328,6 +331,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, self.server.captions.listen(self.video(q), q.get("language") or "auto"))
         if path == "/api/captions/add":
             return self.reply(200, self.server.captions.progress(self.video(q)))
+        if path == "/api/captions/styles":
+            return self.reply(200, styles.table())
         if path == "/api/captions/better":
             return self.reply(200, self.server.better.look())
         if path == "/media":
@@ -402,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
             self.server.captions.quit(p, b.get("language") or "auto")
             return self.reply(200, {"ok": True})
         if path == "/api/captions/add":
-            return self.reply(200, self.server.captions.start(p, b["lines"], b.get("size") or "medium", b.get("language"), b.get("into"), b.get("place") or "bottom"))
+            return self.reply(200, self.server.captions.start(p, b["lines"], b.get("style"), b.get("language"), b.get("into")))
         if path == "/api/captions/stop":
             return self.reply(200, self.server.captions.stop(p))
         if path == "/api/captions/file":

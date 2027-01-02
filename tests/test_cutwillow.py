@@ -2,7 +2,7 @@
 import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cutwillow import captions, check, cli, files, history, library, notes, project, rules, server, setup, silence, talk, update
+from cutwillow import captions, check, cli, files, history, library, notes, project, rules, server, setup, silence, styles, talk, update
 from cutwillow.files import AppError
 
 
@@ -791,10 +791,13 @@ class Server(Base):
                 time.sleep(0.02)
         self.assertEqual(r["state"], "done")
         with mock.patch.object(captions, "add", return_value=v) as add:
-            self.ask("/api/captions/add", {"lines": [{"start": 0, "end": 1, "text": "a"}], "size": "small", "place": "top", "language": "en"}, path=v)
+            self.ask("/api/captions/add", {"lines": [{"start": 0, "end": 1, "text": "a"}], "style": {"base": "box"}, "language": "en"}, path=v)
             while json.loads(self.ask("/api/captions/add", path=v)[1])["state"] == "working" and time.time() < end:
                 time.sleep(0.02)
-        self.assertEqual((add.call_args[0][2], add.call_args[0][-1]), ("small", "top"))
+        self.assertEqual(add.call_args[0][2:4], ({"base": "box"}, "en"))
+        look = json.loads(self.ask("/api/captions/styles")[1])
+        self.assertEqual((len(look["styles"]), look["last"]["base"]), (6, "highlight"))
+        self.assertEqual([self.ask(f"/fonts/{x}.ttf")[0] for x in look["fonts"]], [200] * len(look["fonts"]))
 
 
 FILMS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cutwillow", "sample")
@@ -1039,8 +1042,6 @@ class Silences(Base):
         silence_write = silence.write
         with mock.patch.object(silence, "write", newer), self.assertRaisesRegex(AppError, "newer version"):
             silence.cut(v, [[3, 5]])
-        with self.assertRaisesRegex(AppError, "isn't the newest"):
-            silence.cut(v, [[3, 5]])
         self.assertEqual(sorted(os.listdir(self.dir)), sorted([*seen, "Talk 2.mp4"]))
         self.assertEqual([f for f in os.listdir(os.path.join(self.dir, history.DIR)) if "cutting" in f], [])
 
@@ -1128,16 +1129,40 @@ class Captions(Base):
 
     def test_lines_from_the_window_are_put_right(self):
         got = captions.check_lines([{"start": 5, "end": 99, "text": " b \n c "}, {"start": 1, "end": 6, "text": "a"}, {"start": 2, "end": 3, "text": "  "}, {"start": 50, "end": 51, "text": "late"}], 8)
-        self.assertEqual(got, [{"start": 1, "end": 5, "text": "a"}, {"start": 5, "end": 8, "text": "b c"}])
+        self.assertEqual(got, [{"start": 1, "end": 5, "text": "a", "times": [[1, 5]]}, {"start": 5, "end": 8, "text": "b c", "times": [[5, 6.5], [6.5, 8]]}])
+        kept = captions.check_lines([{"start": 1, "end": 3, "text": "a b", "times": [[0, 2], [1.5, 9]], "rows": [1, 1]}, {"start": 4, "end": 5, "text": "a b", "times": [[4, float("nan")], [4, 5]], "rows": [3]}], 8)
+        self.assertEqual(kept[0], {"start": 1, "end": 3, "text": "a b", "times": [[1, 2], [1.5, 3]], "rows": [1, 1]})
+        self.assertEqual(kept[1], {"start": 4, "end": 5, "text": "a b", "times": [[4, 4.5], [4.5, 5]]})
         with self.assertRaises(AppError):
             captions.check_lines([{"start": 1, "end": 2, "text": " "}], 8)
         self.assertEqual(captions.srt(got[:1]), "1\n00:00:01,000 --> 00:00:05,000\na\n\n")
-        self.assertIn("\\{x\\}", captions._ass([{"start": 0, "end": 1, "text": "{x}"}], 320, 180, "medium"))
+
+    def test_every_style_can_be_written(self):
+        for text, other in (("We left {the} harbour", "montserrat"), ("غادرنا الميناء قبل الغروب", "cairo")):
+            lines = captions.check_lines([{"start": 1, "end": 3, "text": text}], 8)
+            for base in styles.STYLES:
+                for move in styles.MOVES:
+                    font, out = styles.ass(lines, 320, 180, styles.clean({"base": base, "move": move, "font": "montserrat"}))
+                    self.assertEqual(font, other)
+                    self.assertTrue(os.path.isfile(styles.font_file(font)) and os.path.isfile(os.path.join(styles.HERE, font + ".txt")))
+                    self.assertEqual(out.count("Dialogue:"), 4 if base == "one" else 2 if base in ("calm", "box") else 1)
+                    self.assertEqual("\\{" in out, other == "montserrat")
+        self.assertEqual(styles.rows_of("We left the harbour before".split(), 14), [3, 2])
+        self.assertIn("İYİ", styles.ass(captions.check_lines([{"start": 1, "end": 3, "text": "iyi"}], 8), 320, 180, styles.clean({"base": "one"}), "tr")[1])
+        long = styles.ass(captions.check_lines([{"start": 1, "end": 3, "text": "a" * 60}], 8), 180, 320, styles.clean({}))[1]
+        self.assertIn("\\fs", long)      # smaller, so that it fits
+
+    def test_a_style_has_only_what_is_known(self):
+        self.assertEqual(styles.clean(None), styles.clean({"base": "x", "font": "../x", "color": "red", "move": "x", "size": ["small"]}))
+        mine = {"base": "box", "font": "caveat", "color": "#111111", "accent": "#a9d46f", "move": "slide", "size": "large", "place": "middle"}
+        self.assertEqual(styles.clean({**mine, "more": 1}), mine)
+        styles.remember(mine)
+        self.assertEqual(styles.table()["last"], mine)
 
     def test_captions_are_a_new_version_and_can_be_corrected(self):
         v = self.film()
         before = self.bytes(v)
-        made = captions.add(v, self.LINES, "large", "en")
+        made = captions.add(v, self.LINES, {"base": "plain", "size": "large"}, "en")
         h = history.lookup(made)
         self.assertEqual((self.bytes(v), os.path.basename(made), [x["summary"] for x in h["versions"]]), (before, "Talk - captions.mp4", ["Original", "Captions added"]))
         self.assertAlmostEqual(files.probe(made)["duration"], 8, delta=0.1)
@@ -1151,9 +1176,9 @@ class Captions(Base):
             cli.main(["captions", made])
         self.assertIn("V2 is V1 with captions put on by Cutwillow", out.getvalue())
         self.assertIn("We left the harbour", out.getvalue())
-        again = captions.add(made, [{"start": 1, "end": 3, "text": "Hello"}], "small", "en", place="top")
+        again = captions.add(made, [{"start": 1, "end": 3, "text": "Hello"}], {"base": "calm", "place": "top"}, "en")
         last = history.versions(self.dir, "talk")[-1]
-        self.assertEqual((last["number"], last["summary"], last["captions"]["under"], last["captions"]["place"]), (3, "Captions corrected", 1, "top"))
+        self.assertEqual((last["number"], last["summary"], last["captions"]["under"], last["captions"]["style"]["place"]), (3, "Captions corrected", 1, "top"))
         self.assertGreater(self.light(again, 2, "top"), 180)
         self.assertLess(self.light(again, 2, "bottom"), 100)      # the first ones are gone
         self.assertEqual([x[:2] for x in history.taken_out(again)], [(3, 1)])
@@ -1162,6 +1187,30 @@ class Captions(Base):
         self.assertEqual(history.captioned(cut), {"number": 3, "under": 1, "exact": False})
         with self.assertRaisesRegex(AppError, "already has the captions"):
             captions.add(cut, self.LINES)
+
+    def test_an_older_version_gets_captions_in_one_step(self):
+        v, home = self.film(), os.path.join(self.dir, "project")
+        os.mkdir(home)
+        files.write_json(os.path.join(home, "cut.json"), 1)
+        history.save(v, new=True, project=home)
+        files.write_json(os.path.join(home, "cut.json"), 2)
+        for n in (2, 3):
+            history.save(self.film(f"{n}.mp4", length=8 + n), video="talk", prompts=["go on"])
+        made = captions.add(v, self.LINES)
+        h = history.lookup(made)
+        new = h["versions"][-1]
+        self.assertEqual((new["number"], new["base"], new["captions"]["under"], history.chain(h["versions"], 4)), (4, 1, 1, [4, 1]))
+        self.assertEqual([x[:2] for x in history.taken_out(made)], [(4, 1)])
+        self.assertEqual(files.read_json(os.path.join(home, "cut.json")), 2)      # the project folder belongs to the newest
+        self.assertEqual([f["sha256"] for f in history.project_files(self.dir, new)], [f["sha256"] for f in history.project_files(self.dir, h["versions"][0])])
+        cut = silence.cut(v, [[3.3, 4.7]])
+        self.assertEqual(history.chain(history.lookup(cut)["versions"], 5), [5, 1])
+        again = captions.add(made, self.LINES, {"base": "one"})      # corrected, although V5 is newer
+        last = history.versions(self.dir, "talk")[-1]
+        self.assertEqual((last["number"], last["base"], last["captions"]["under"], history.captioned(again)["exact"]), (6, 4, 1, True))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["notes", made])
+        self.assertIn("V4 was made from V1", out.getvalue())
 
     def test_what_goes_wrong_leaves_nothing_behind(self):
         v = self.film()
@@ -1204,9 +1253,9 @@ class Captions(Base):
             while (r := desk.listen(v))["state"] == "working" and time.time() < end:
                 time.sleep(0.02)
         self.assertEqual((r["state"], r["lines"]), ("done", self.LINES))
-        desk.start(v, self.LINES, "medium", "en", place="top")
+        desk.start(v, self.LINES, {"place": "top"}, "en")
         with self.assertRaisesRegex(AppError, "already"):
-            desk.start(v, self.LINES, "medium", "en")
+            desk.start(v, self.LINES)
         while (r := desk.progress(v))["state"] == "working" and time.time() < end:
             time.sleep(0.05)
         self.assertEqual((r["state"], os.path.isfile(r["video"]), desk.busy), ("done", True, False), r)

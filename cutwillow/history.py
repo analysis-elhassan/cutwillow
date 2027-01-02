@@ -167,11 +167,12 @@ def forks(folder, key):
 
 
 def chain(past, number):
-    """A version and everything it was built on, newest first. After going back to V1, V2 is no longer part of it."""
+    """A version and everything it was built on, newest first. After going back to V1, V2 is no longer part of it.
+    base: a quick edit that was made on an older version than the newest."""
     by, out = {v["number"]: v for v in past}, []
     while number in by and number not in out:
         out.append(number)
-        number = by[number]["from"] if by[number]["kind"] == "restore" else number - 1
+        number = by[number]["from"] if by[number]["kind"] == "restore" else by[number].get("base") or number - 1
     return out
 
 
@@ -287,6 +288,16 @@ def keep_first(path, into=None):
     home = key and project_folder(os.path.dirname(path), key)
     save(path, video=key, new=not key, prompts=["The video as it was before a quick edit"] if key else (), summary="Before the quick edit" if key else "Original", made_by="You", project=None if home and os.path.isdir(home) else False)
     return lookup(path)
+
+
+def made_from(folder, h, extra):
+    """For save(), after a quick edit of the version that h is about. Made from an older one than the newest, it says so and keeps
+    the project files that the older one had; the project folder itself belongs to the newest and stays as it is."""
+    if h["current"] == h["versions"][-1]["number"]:
+        home = project_folder(folder, h["key"])
+        return {"project": None if home and os.path.isdir(home) else False, "extra": extra}
+    had = next(v for v in h["versions"] if v["number"] == h["current"]).get("project")
+    return {"project": False, "extra": {**extra, "base": h["current"], **({"project": {**had, "diff": {}}} if had else {})}}
 
 
 def taken_out(path):

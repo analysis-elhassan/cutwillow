@@ -3,8 +3,8 @@ whisper.cpp and FFmpeg do the work on this computer.
 
 Whisper alone skips sentences and is often seconds early. So the sound is first divided at the pauses that Find silences
 finds, and every line starts where the talking starts. The result is kept as the next version; the video before it stays."""
-import array, collections, contextlib, hashlib, json, os, re, shutil, subprocess, tempfile, threading, urllib.request, uuid, wave
-from . import history, silence, talk
+import array, collections, contextlib, hashlib, json, math, os, re, shutil, subprocess, tempfile, threading, urllib.request, uuid, wave
+from . import history, silence, styles, talk
 from .check import LOW
 from .files import AppError, data_dir, is_video, probe, tool
 from .silence import Job, Stopped
@@ -15,7 +15,6 @@ PIECE = 26.0          # seconds; Whisper listens to 30 at a time
 UNSURE = 0.5
 WIDE, TALL = 42, 26   # letters in one caption: a wide and a tall video
 LONGEST, SHORTEST = 6.0, 1.0      # seconds that one caption stays
-SIZES = {"small": 0.058, "medium": 0.076, "large": 0.096}      # height of a line, of the shorter side of the picture. app.js has the same ones
 # A larger model that gets more words right, except in the languages where the one in the app already does well. Only fetched when the person asks.
 BETTER_FOR = [x for x in LANGUAGES if x not in ("en", "es")]
 BETTER = ("https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
@@ -257,12 +256,13 @@ def _lines(words, most):
         after = out[i + 1][0][1] if i + 1 < len(out) else ws[-1][2] + SHORTEST
         end = max(ws[-1][2], min(after, max(ws[0][1] + SHORTEST, ws[-1][2] + 0.2)))
         made.append({"start": round(ws[0][1], 2), "end": round(end, 2), "text": " ".join(w[0] for w in ws),
+                     "times": [x for w in ws for x in styles.spread(w[0].split(), w[1], w[2])],
                      "unsure": [j for j, w in enumerate(x for w in ws for x in [w] * len(w[0].split())) if w[3] < UNSURE]})
     return [x for x in made if x["end"] - x["start"] >= 0.1]
 
 
 def write_down(path, language="auto", job=None):
-    """-> {language, lines: [{start, end, text, unsure: [numbers of words]}]}, or with "why" when there is nothing to show"""
+    """-> {language, lines: [{start, end, text, times: [[start, end] of each word], unsure: [numbers of words]}]}, or with "why" when there is nothing to show"""
     job, path = job or Job(), os.path.abspath(path)
     if language != "auto" and language not in LANGUAGES:
         raise AppError("Cutwillow can't write captions in that language yet.")
@@ -336,34 +336,38 @@ def _shape(path):
 
 
 def check_lines(lines, length):
-    """What came back from the window: in order, inside the video, and not empty."""
+    """What came back from the window: in order, inside the video, not empty, and with a time for every word."""
     out = []
     for x in lines:
-        a, b, text = float(x["start"]), float(x["end"]), " ".join(str(x["text"]).split())
+        a, b, text = float(x["start"]), float(x["end"]), " ".join(str(x["text"]).split())[:300].strip()
         if text and 0 <= a < b and a < length:
-            out.append({"start": round(a, 2), "end": round(min(b, length), 2), "text": text[:300]})
+            out.append({"start": round(a, 2), "end": round(min(b, length), 2), "text": text, "times": x.get("times"), "rows": x.get("rows")})
     out.sort(key=lambda x: x["start"])
     for x, y in zip(out, out[1:]):
         x["end"] = min(x["end"], y["start"])
     out = [x for x in out if x["end"] > x["start"]]
     if not out:
         raise AppError("There are no words to put on the video.")
+    for x in out:
+        words, rows = x["text"].split(), x.pop("rows")
+        x["times"] = _times(x.pop("times"), x["start"], x["end"], len(words)) or styles.spread(words, x["start"], x["end"])
+        if isinstance(rows, list) and all(isinstance(n, int) and n > 0 for n in rows) and sum(rows) == len(words):
+            x["rows"] = rows
     return out
 
 
-def _ass(lines, width, height, size, place="bottom"):
-    def t(s):
-        c = round(s * 100)
-        return f"{c // 360000}:{c // 6000 % 60:02d}:{c // 100 % 60:02d}.{c % 100:02d}"
-    short = min(width, height)
-    big, low = round(short * SIZES[size]), round(height * (0.07 if width > height else 0.16))      # nearer to the edge of a tall video, the buttons of phone apps cover it
-    where = 8 if place == "top" else 2
-    say = lambda s: s.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")      # a mark that isn't seen, so that \\N in someone's words stays as it is
-    return ("[Script Info]\nScriptType: v4.00+\n" f"PlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
-            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: C,Segoe UI,{big},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{big * 0.07:.1f},{big * 0.03:.1f},{where},{width // 16},{width // 16},{low},-1\n\n"      # the last -1: Arabic starts on the right by itself
-            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-            + "".join(f"Dialogue: 0,{t(x['start'])},{t(x['end'])},C,,0,0,0,,{say(x['text'])}\n" for x in lines))
+def _times(times, start, end, count):
+    """The word times from the window when they can be right: one for each word, in order and inside the line."""
+    try:
+        times, last = [[float(a), float(b)] for a, b in times], start
+    except (TypeError, ValueError):
+        return None
+    if len(times) != count or not all(map(math.isfinite, (t for w in times for t in w))):
+        return None
+    for w in times:
+        w[0] = last = round(min(max(w[0], last), end), 2)
+        w[1] = round(min(max(w[1], w[0]), end), 2)
+    return times
 
 
 def srt(lines):
@@ -388,47 +392,50 @@ def save_file(path, lines):
             n += 1
 
 
-def add(path, lines, size="medium", language=None, job=None, into=None, place="bottom"):
-    """Put the captions on the newest version and keep the result as the next one. A video that isn't a version yet is kept
+def add(path, lines, style=None, language=None, job=None, into=None):
+    """Put the captions on this video and keep the result as the newest version. A video that isn't a version yet is kept
     as one first. -> path of the new video"""
     job, path = job or Job(), os.path.abspath(path)
     folder, h, info = os.path.dirname(path), history.lookup(path), probe(path)
-    if h and h["current"] and h["current"] != h["versions"][-1]["number"]:
-        raise AppError(f"V{h['current']} isn't the newest version. Bring it back first.")
     on, source = history.captioned(path), path
     if on and not on["exact"]:
-        raise AppError(f"This video already has the captions from V{on['number']}, so new ones would cover them. Bring back V{on['number']} to change them.")
+        raise AppError(f"This video already has the captions from V{on['number']}, so new ones would cover them. Open V{on['number']} to change them.")
     if on:      # corrected words go on the picture as it was before the first ones
         source = history.object_path(folder, history.version(folder, h["key"], on["under"])["sha256"])
         if not os.path.isfile(source):
             raise AppError("The saved copy of the version without captions is missing.")
-    if size not in SIZES or not info.get("duration"):
+    if not info.get("duration"):
         raise AppError("This video can't be read. MP4 files work best.")
-    lines = check_lines(lines, info["duration"])
+    lines, style = check_lines(lines, info["duration"]), styles.clean(style)
     history._room(folder, (2 if h and h["current"] else 3) * os.path.getsize(path), "the video with captions")
     h = history.keep_first(path, into)
+    newest = h["versions"][-1]["number"]
     tmp = os.path.join(history._root(folder), f"captions-{uuid.uuid4().hex[:12]}.mp4")
     made, same = None, False
     try:
         with tempfile.TemporaryDirectory() as box:
             width, height = (n // 2 * 2 for n in _size(source))
+            font, look = styles.ass(lines, width, height, style, language)
+            os.mkdir(os.path.join(box, "font"))
+            shutil.copy(styles.font_file(font), os.path.join(box, "font"))
             with open(os.path.join(box, "c.ass"), "w", encoding="utf-8") as f:
-                f.write(_ass(lines, width, height, size, place))
+                f.write(look)
             sound = ["-map", "0:a:0", "-c:a", *(["copy"] if silence.has_sound(source, "codec_name") == b"aac" else ["aac", "-b:a", "192k"])] if silence.has_sound(source) else []
-            silence.write(source, "[0:V:0]scale='trunc(iw/2)*2:trunc(ih/2)*2',format=yuv420p,ass=c.ass[v]", sound, info["duration"], tmp, job, "The video with captions", cwd=box)
+            silence.write(source, "[0:V:0]scale='trunc(iw/2)*2:trunc(ih/2)*2',format=yuv420p,ass=c.ass:fontsdir=font[v]", sound, info["duration"], tmp, job, "The video with captions", cwd=box)
         if job.stop:
             raise Stopped
         with contextlib.suppress(OSError):
-            same = (history.lookup(path) or {}).get("current") == h["current"] == history.versions(folder, h["key"])[-1]["number"]
+            same = (history.lookup(path) or {}).get("current") == h["current"] and history.versions(folder, h["key"])[-1]["number"] == newest
         if not same:
-            raise AppError("This video changed or got a newer version while the captions were being added. Nothing was saved. Try again on the newest one.")
+            raise AppError("This video changed or got a newer version while the captions were being added. Nothing was saved. Try again.")
         made = silence.new_name(folder, h["versions"], "captions")
         os.rename(tmp, made)
-        home = history.project_folder(folder, h["key"])
         done = "Captions corrected" if on else "Captions added"
         edits = [{"text": done, "label": done, "start": lines[0]["start"], "end": lines[-1]["end"]}]
-        history.save(made, video=h["key"], prompts=["Correct the captions" if on else "Add captions"], summary=done, made_by="Cutwillow, on this computer", changes=[done], project=None if home and os.path.isdir(home) else False,
-                     extra={"tool": "captions", "captions": {"under": on["under"] if on else h["current"], "language": language if language in LANGUAGES else None, "size": size, "place": "top" if place == "top" else "bottom", "lines": lines}, "edits": edits})
+        history.save(made, video=h["key"], prompts=["Correct the captions" if on else "Add captions"], summary=done, made_by="Cutwillow, on this computer", changes=[done], **history.made_from(folder, h,
+                     {"tool": "captions", "captions": {"under": on["under"] if on else h["current"], "language": language if language in LANGUAGES else None, "style": style, "lines": lines}, "edits": edits}))
+        with contextlib.suppress(OSError):
+            styles.remember(style)
         return made
     except BaseException:
         if made:      # written by us a moment ago, and not kept as a version
@@ -489,7 +496,7 @@ class Desk:
             if job and job.state == "working":
                 job.stop = True
 
-    def start(self, path, lines, size, language, into=None, place="bottom"):
+    def start(self, path, lines, style=None, language=None, into=None):
         if not is_video(path):
             raise AppError("That video can't be found.")
         me = os.path.normcase(path)
@@ -497,12 +504,12 @@ class Desk:
             if me in self.jobs and self.jobs[me].state == "working":
                 raise AppError("Captions are already being added to this video.")
             job = self.jobs[me] = Job()
-        threading.Thread(target=self._add, args=(job, path, lines, size, language, into, place), daemon=True).start()
+        threading.Thread(target=self._add, args=(job, path, lines, style, language, into), daemon=True).start()
         return self.progress(path)
 
-    def _add(self, job, path, lines, size, language, into, place):
+    def _add(self, job, path, lines, style, language, into):
         try:
-            job.video = add(path, lines, size, language, job, into, place)
+            job.video = add(path, lines, style, language, job, into)
             job.state = "done"
         except Stopped:
             job.state = "stopped"

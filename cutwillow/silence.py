@@ -183,12 +183,10 @@ def new_name(folder, past, what="no silences"):
 
 
 def cut(path, cuts, longer=None, job=None, into=None):
-    """Cut these parts out of the newest version and keep the result as the next one. A video that isn't a version yet is
+    """Cut these parts out of this video and keep the result as the newest version. A video that isn't a version yet is
     kept as one first. -> path of the new video"""
     job, path = job or Job(), os.path.abspath(path)
     folder, h = os.path.dirname(path), history.lookup(path)
-    if h and h["current"] and h["current"] != h["versions"][-1]["number"]:
-        raise AppError(f"V{h['current']} isn't the newest version. Bring it back first.")
     info = probe(path)
     if not info.get("duration"):
         raise AppError("This video can't be read. MP4 files work best.")
@@ -196,6 +194,7 @@ def cut(path, cuts, longer=None, job=None, into=None):
     cuts = _clean(cuts, length, info.get("fps"))
     history._room(folder, (2 if h and h["current"] else 3) * os.path.getsize(path), "the shorter video")
     h = history.keep_first(path, into)
+    newest = h["versions"][-1]["number"]
     tmp = os.path.join(history._root(folder), f"cutting-{uuid.uuid4().hex[:12]}.mp4")      # not in the folder itself, where a half-written video would be noticed
     made, same = None, False
     try:
@@ -204,9 +203,9 @@ def cut(path, cuts, longer=None, job=None, into=None):
         if job.stop:
             raise Stopped
         with contextlib.suppress(OSError):
-            same = (history.lookup(path) or {}).get("current") == h["current"] == history.versions(folder, h["key"])[-1]["number"]
+            same = (history.lookup(path) or {}).get("current") == h["current"] and history.versions(folder, h["key"])[-1]["number"] == newest
         if not same:
-            raise AppError("This video changed or got a newer version while the silences were being cut. Nothing was saved. Try again on the newest one.")
+            raise AppError("This video changed or got a newer version while the silences were being cut. Nothing was saved. Try again.")
         made = new_name(folder, h["versions"])
         os.rename(tmp, made)
         edits, gone = [], 0.0
@@ -215,11 +214,10 @@ def cut(path, cuts, longer=None, job=None, into=None):
             label = f"Cut {n:.1f} second{'' if f'{n:.1f}' == '1.0' else 's'} of silence"
             edits.append({"text": f"{clock(at)} {label}", "label": label, "start": at, "end": at, "shift": -n})
             gone += b - a
-        home = history.project_folder(folder, h["key"])
         say = {0.5: "half a second", 1: "1 second", 2: "2 seconds"}.get(longer)
         history.save(made, video=h["key"], prompts=["Cut the silences" + (f" longer than {say}" if say else "")], summary="Silences cut", made_by="Cutwillow, no AI used",
-                     changes=[e["text"] for e in edits], project=None if home and os.path.isdir(home) else False,
-                     extra={"tool": "silences", "cuts": [[round(a, 3), round(b, 3)] for a, b in cuts], "edits": edits})
+                     changes=[e["text"] for e in edits],
+                     **history.made_from(folder, h, {"tool": "silences", "cuts": [[round(a, 3), round(b, 3)] for a, b in cuts], "edits": edits}))
         return made
     except BaseException:
         if made:      # written by us a moment ago, and not kept as a version

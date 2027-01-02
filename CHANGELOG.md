@@ -2,8 +2,10 @@
 
 ## Next version
 
-- New: Add captions, in the Quick edits row. Cutwillow writes down what is said, you read and correct the words, and it puts them on the picture as the next version. Free, and on your computer. It was tested in English, Spanish, Portuguese, German, Indonesian, Turkish, French, Arabic and Urdu. It makes mistakes, so read every line.
-- Captions come in three sizes, at the top or the bottom. You can add a line that was missed, correct them again later, or save them as a subtitle file (.srt).
+- New: Automatic captions, in the Quick edits row. Cutwillow writes down what is said, you read and correct the words, and it puts them on the picture as the next version. Free, and on your computer. It was tested in English, Spanish, Portuguese, German, Indonesian, Turkish, French, Arabic and Urdu. It makes mistakes, so read every line.
+- Six caption styles to choose with one click: Highlight, Plain, Calm, Box, One word and Word by word. In four of them something follows the voice, such as the color of the word that is being spoken. You see the style live on your own video before anything is saved.
+- Change this style lets you choose the font, the colors, how captions come in, their size and their place. Your style is remembered for the next video. Arabic and Urdu have fonts of their own.
+- You can add a line that was missed, correct them again later, or save them as a subtitle file (.srt).
 - For languages other than English and Spanish there is an optional download (190 MB, once) that got more words right in our tests. Nothing is downloaded until you press the button.
 - New: My rules. Switch on what must stay in every version, and Cutwillow checks it: your logo is always there, your ending stays the same, and the video never gets longer than you want. You see what broke and where, and the next request tells your assistant to put it right.
 - You can also write rules in your own words, as many as you need. They go to your assistant with every request, and Cutwillow says that it can't check those.
@@ -12,6 +14,7 @@
 - The check no longer says "no change found" for a change inside a part that was just added, such as a caption on a sentence that came back. It says that this wasn't checked. Earlier results are checked again.
 - Undo now also works on changes from earlier versions: open your newest version and look under Changes from earlier versions. What you did after that change, such as adding captions, stays.
 - A request to undo something now tells your assistant to keep captions on their words, also when a trimmed part comes back.
+- Captions and Cut silences also work on an older version, in one step. The result is saved as your newest version, and the others stay as they are.
 - When you ask for changes on an older version, Cutwillow says that what came after it won't be included.
 - Cut silences is now a button of its own, in a Quick edits row under the video. It works right away: a video you haven't saved yet is kept as the original first, by itself.
 - A new video is called Original (V1) as soon as you open it, and your first edit becomes V2. Cutwillow keeps a copy of the original by itself at your first edit, or when you copy a request for your assistant. Nothing in your saved versions changes.
