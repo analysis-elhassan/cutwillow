@@ -1,6 +1,6 @@
 # Changelog
 
-## Next version
+## 0.6.0
 
 - New: automatic captions in six styles, free and on your computer. Press Automatic captions in the Quick edits row: Cutwillow writes down what is said, you read and correct the words, and it puts them on the picture as the next version. It was tested in English, Spanish, Portuguese, German, Indonesian, Turkish, French, Arabic and Urdu. It makes mistakes, so read every line.
 - Six caption styles to choose with one click: Highlight, Plain, Calm, Box, One word and Word by word. In four of them something follows the voice, such as the color of the word that is being spoken. You see the style live on your own video before anything is saved.
