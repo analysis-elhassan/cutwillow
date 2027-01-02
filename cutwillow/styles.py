@@ -8,6 +8,7 @@ from .files import AppError, settings, write_settings
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 # up and down: how far the font's line goes above and below, in letter sizes. grow: makes small and large fonts look the same size.
 # wide: about the width of a letter. arabic: it has the Arabic and Urdu letters. other: the one to use when the words are in the other kind of letters.
+# boxed: the one to use when there is a box behind the words, because its letters go up and down and FFmpeg draws the box along with them.
 FONTS = {
     "montserrat": {"label": "Strong", "family": "CW Montserrat", "up": 1.109, "down": 0.453, "grow": 1, "wide": 0.6, "arabic": False, "other": "cairo"},
     "poppins": {"label": "Clean", "family": "CW Poppins", "up": 1.135, "down": 0.627, "grow": 1, "wide": 0.6, "arabic": False, "other": "cairo"},
@@ -17,7 +18,7 @@ FONTS = {
     "caveat": {"label": "Hand", "family": "CW Caveat", "up": 0.974, "down": 0.315, "grow": 1.35, "wide": 0.4, "arabic": False, "other": "cairo"},
     "cairo": {"label": "Clean", "family": "CW Cairo", "up": 1.312, "down": 0.571, "grow": 1, "wide": 0.62, "arabic": True, "other": "poppins"},
     "lalezar": {"label": "Strong", "family": "CW Lalezar", "up": 0.979, "down": 0.588, "grow": 1.15, "wide": 0.52, "arabic": True, "other": "montserrat"},
-    "notonastaliqurdu": {"label": "Nastaliq", "family": "CW Nastaliq", "up": 1.904, "down": 1.382, "grow": 0.8, "wide": 0.72, "arabic": True, "other": "poppins"},
+    "notonastaliqurdu": {"label": "Nastaliq", "family": "CW Nastaliq", "up": 1.904, "down": 1.382, "grow": 0.8, "wide": 0.72, "arabic": True, "other": "poppins", "boxed": "cairo"},
 }
 # words: what happens while someone speaks. line: nothing, color: the word changes color, box: a box behind the word, one: one word at a
 # time, build: the words appear one by one. em: the size of the letters, of the shorter side of the picture. The rest can be changed by the person.
@@ -76,7 +77,9 @@ def font_for(style, lines):
     """The font that has the letters of these words."""
     arabic = any(re.search("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]", x["text"]) for x in lines)
     f = style["font"]
-    return f if FONTS[f]["arabic"] == arabic else FONTS[f]["other"]
+    f = f if FONTS[f]["arabic"] == arabic else FONTS[f]["other"]
+    b = STYLES[style["base"]]
+    return FONTS[f].get("boxed", f) if b.get("band") or b["words"] == "box" else f
 
 
 def spread(words, start, end):

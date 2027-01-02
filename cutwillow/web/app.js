@@ -1163,7 +1163,11 @@ async function getLooks() {
 const fresh = base => { const { font, color, accent, move } = looks.styles[base]; return { base, font, color, accent, move, size: "medium", place: "bottom" }; };
 const isArabic = () => words.lines.some(x => /[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]/.test(x.text));
 /* The font that has the letters of these words. */
-const fontFor = (style, arabic = isArabic()) => looks.fonts[style.font].arabic === arabic ? style.font : looks.fonts[style.font].other;
+const boxed = style => !!looks.styles[style.base].band || looks.styles[style.base].words === "box";
+function fontFor(style, arabic = isArabic()) {
+  const id = looks.fonts[style.font].arabic === arabic ? style.font : looks.fonts[style.font].other;
+  return boxed(style) && looks.fonts[id].boxed || id;
+}
 const isLight = c => 0.3 * parseInt(c.slice(1, 3), 16) + 0.59 * parseInt(c.slice(3, 5), 16) + 0.11 * parseInt(c.slice(5), 16) > 140;
 const wordsOf = text => text.split(/\s+/).filter(Boolean);
 /* Times for words that have none: a longer word takes longer. */
@@ -1282,7 +1286,7 @@ function styleDetail() {
     const own = !Object.values(COLORS).includes(style[what]), any = el("input", { type: "color", value: style[what], ariaLabel: `${name}: another color`, title: "Another color", oninput: () => { words.style = { ...words.style, [what]: any.value }; showCaption(); }, onchange: () => setStyle({ [what]: any.value }, false) });
     return part(name, el("div", { className: "colors" }, ...Object.entries(COLORS).map(([label, c]) => { const b = pressed(el("button", { title: label, ariaLabel: `${name}: ${label}`, onclick: () => setStyle({ [what]: c }, false) }), style[what] === c); b.style.background = c; return b; }), el("label", { className: own ? "any own" : "any" }, any, own ? "" : "+")));
   };
-  const fonts = el("div", { className: "fonts" }, ...Object.entries(looks.fonts).filter(([, f]) => f.arabic === looks.fonts[font].arabic).map(([id, f]) => {
+  const fonts = el("div", { className: "fonts" }, ...Object.entries(looks.fonts).filter(([, f]) => f.arabic === looks.fonts[font].arabic && !(f.boxed && boxed(style))).map(([id, f]) => {
     const b = pressed(el("button", { textContent: f.label, ariaLabel: `Font: ${f.label}`, onclick: () => setStyle({ font: id }, false) }), id === font);
     b.style.font = `${16 * f.grow}px/1.2 "${f.family}"`;
     return b;

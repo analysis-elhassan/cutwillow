@@ -1147,6 +1147,8 @@ class Captions(Base):
                     self.assertTrue(os.path.isfile(styles.font_file(font)) and os.path.isfile(os.path.join(styles.HERE, font + ".txt")))
                     self.assertEqual(out.count("Dialogue:"), 4 if base == "one" else 2 if base in ("calm", "box") else 1)
                     self.assertEqual("\\{" in out, other == "montserrat")
+        arabic = [{"text": "غادرنا"}]
+        self.assertEqual([styles.font_for({"base": b, "font": "notonastaliqurdu"}, arabic) for b in ("plain", "box", "calm")], ["notonastaliqurdu", "cairo", "cairo"])
         self.assertEqual(styles.rows_of("We left the harbour before".split(), 14), [3, 2])
         self.assertIn("İYİ", styles.ass(captions.check_lines([{"start": 1, "end": 3, "text": "iyi"}], 8), 320, 180, styles.clean({"base": "one"}), "tr")[1])
         long = styles.ass(captions.check_lines([{"start": 1, "end": 3, "text": "a" * 60}], 8), 180, 320, styles.clean({}))[1]
