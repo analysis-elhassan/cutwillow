@@ -49,6 +49,11 @@ with tempfile.TemporaryDirectory() as d:
                 r = ask(route)
             assert r["state"] == "done", f"{route} said {r}"
         assert os.path.isfile(r["video"]) and "Silences cut" in cli("log", os.path.dirname(talk)), "cutting a silence"
+        rules = [{"kind": "logo", "box": [0.75, 0.65, 0.22, 0.3], "at": 1}, {"kind": "ending", "seconds": 1}, {"kind": "length", "seconds": 5}]      # the test picture's own corner stands in for a logo
+        for rule in rules:
+            ask("/api/rule/add", {"key": "talk", "number": 1, **rule})
+        held = cli("check", os.path.dirname(talk), "talk", "2")
+        assert held.count("no problem found") == 3, "My rules said: " + held
         words = os.path.join(d, "said.wav")      # a Windows voice reads a note, and the app writes it down
         subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
                         "$s.SetOutputToWaveFile($env:SAID, (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono'))); $s.Speak('Move the caption up a little.'); $s.Dispose()"],
