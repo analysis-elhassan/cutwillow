@@ -28,7 +28,7 @@ Set `CUTWILLOW_DATA` to a temporary folder while developing, so your own recent 
 | `cutwillow/server.py` | The local helper behind the window |
 | `cutwillow/cli.py` | Commands, and the guide for assistants |
 | `cutwillow/web/` | The window: plain HTML, CSS and JavaScript |
-| `packaging/` | The Windows app and installer |
+| `packaging/` | The Windows app and installer. `check_old.py` tries an update from an older public version |
 
 ## Promises to keep
 
