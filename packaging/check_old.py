@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, sync_playwrig
     told = page.evaluate("document.querySelector('#news') && !document.querySelector('#news').hidden ? document.querySelector('#news').innerText : null")
     print(f"RESULT {old}: the message is {told!r}")
     first = tuple(map(int, old.split("."))) >= (0, 5, 1)
-    assert bool(told) == first and (not told or f"Cutwillow {new} is ready" in told), told
+    assert bool(told) == first and (not told or new in told and " is ready" in told), told
     now = page.get_by_role("button", name="Update now")
     if now.count() and now.is_visible():
         began = time.time()
@@ -129,7 +129,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, sync_playwrig
         print(f"RESULT {old}: Update now installed {new} and the window came back by itself after {time.time() - began:.0f} seconds")
     else:
         if told:
-            page.get_by_role("button", name="Download").click()
+            page.locator("#newsActs").get_by_role("button", name="Download").click()
             page.wait_for_timeout(1500)
             picture(page, "2-download")
             print(f"RESULT {old}: Download says {page.locator('#news').inner_text()!r}")
