@@ -40,7 +40,8 @@ def main():
         t = time.time(); made = captions.add(film, ls, "medium", r["language"]); print(f"## added in {time.time() - t:.1f}s", os.path.basename(made), files.probe(made), [v["summary"] for v in history.lookup(made)["versions"]])
         print("##", os.path.basename(captions.save_file(made, ls)))
         for i, l in enumerate(ls[1:5]):
-            subprocess.run([FF, "-v", "error", "-y", "-ss", str((l["start"] + l["end"]) / 2), "-i", made, "-frames:v", "1", "-vf", "scale=iw/2:-2", os.path.join(OUT, f"{lang}-{i}.jpg")], check=True)
+            subprocess.run([FF, "-v", "error", "-y", "-ss", str((l["start"] + l["end"]) / 2), "-i", made, "-frames:v", "1", "-vf", "scale=iw/2:-2", "-q:v", "6", os.path.join(OUT, f"{lang}-{i}.jpg")], check=True)
+            if i < 2: print(f"@@{lang}-{i} " + base64.b64encode(open(os.path.join(OUT, f"{lang}-{i}.jpg"), "rb").read()).decode(), flush=True)
         for n in os.listdir(d):
             if n.endswith(".mp4"): os.remove(os.path.join(d, n))
     # nobody talks: an even noise, and a fan that goes up and down
