@@ -21,21 +21,32 @@ for g in range(t.num_row_groups):
         who = r.get("speaker_id") or str(r.get("id", "")).split("-")[0]
         if w and 6 < w[-1]["end"] < 20: by[who].append((r["audio"]["bytes"], w))
 print("## speakers", len(by), "example", next(iter(by.values()))[0][1][:3])
-x, true = array.array("h", [0] * RATE), []
-for who in random.sample(sorted(by), min(24, len(by))):
-    a, w = random.choice(by[who]); at = len(x) / RATE
-    x.extend(array.array("h", subprocess.run([FF, "-v", "error", "-i", "-", "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"], input=a, capture_output=True).stdout)); x.extend([0] * (RATE // 2))
-    true += [(words(q["word"])[0], at + q["start"], at + q["end"]) for q in w if words(q["word"])]
-put("v.wav", x)
-subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "color=navy:s=320x180:r=25", "-i", "v.wav", "-shortest", "-c:v", "mpeg4", "-c:a", "aac", "v.mp4"], check=True)
-heard, real = [], captions._lines
-def spy(ws, most): heard[:] = ws; return real(ws, most)
-captions._lines = spy
-captions.write_down("v.mp4", "en")
-hyp = [(words(w[0])[0], w[1], w[2], w[3]) for w in heard if words(w[0])]
-pairs = [(true[i + k], hyp[j + k]) for i, j, n in difflib.SequenceMatcher(None, [q[0] for q in true], [q[0] for q in hyp], False).get_matching_blocks() for k in range(n)]
-ds = [b[1] - a[1] for a, b in pairs]; ab = sorted(map(abs, ds)); n = len(ab)
-print(f"## {len(x)/RATE:.0f} s, {len(true)} words, matched {n}; start error: median {statistics.median(ds):+.3f}, half within {ab[n//2]:.3f}, 80% within {ab[n*8//10]:.3f}, 90% within {ab[n*9//10]:.3f}, 95% within {ab[n*95//100]:.3f}")
-for m in (.05, .1, .15, .2, .3, .5): print(f"## within {m}: {sum(q <= m for q in ab)/n*100:.0f}%")
-mid = [(a, b) for a, b in pairs]; print("## the right word is lit in the middle of a spoken word:", round(100 * sum(b[1] <= (a[1] + a[2]) / 2 < (hyp[hyp.index(b) + 1][1] if hyp.index(b) + 1 < len(hyp) else 1e9) for a, b in mid) / n), "%")
-for a, b in pairs[:25]: print("  ", a[0], round(a[1], 2), round(b[1], 2))
+import zlib, base64
+model = "small" if "better" in sys.argv else "base"
+if model == "small":
+    b = captions.Better(); b.start()
+    import time
+    while b.look()["stage"] == "downloading": time.sleep(1)
+    captions.BETTER_FOR = ["en"]
+raw, old = [], captions._read
+def spy(name):
+    with open(name, "rb") as f: d = json.loads(f.read().decode("latin-1"), strict=False)
+    raw.append([os.path.basename(name), [[k["text"], k["t_dtw"]] for g in d["transcription"] for k in g["tokens"] if not k["text"].startswith("[_")]])
+    return old(name)
+captions._read = spy
+keep, real = [], captions._lines
+captions._lines = lambda ws, most: (keep.append([list(w) for w in ws]), real(ws, most))[1]
+import wave
+for seed in (4, 9):
+    random.seed(seed); raw.clear(); keep.clear()
+    x, true = array.array("h", [0] * RATE), []
+    for who in random.sample(sorted(by), min(20, len(by))):
+        a, w = random.choice(by[who]); at = len(x) / RATE
+        x.extend(array.array("h", subprocess.run([FF, "-v", "error", "-i", "-", "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"], input=a, capture_output=True).stdout)); x.extend([0] * (RATE // 2))
+        true += [(words(q["word"])[0], round(at + q["start"], 2), round(at + q["end"], 2)) for q in w if words(q["word"])]
+    put("v.wav", x)
+    subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "color=navy:s=320x180:r=25", "-i", "v.wav", "-shortest", "-c:v", "mpeg4", "-c:a", "aac", "v.mp4"], check=True)
+    captions.write_down("v.mp4", "en")
+    groups = captions._group(captions._divide(captions._talking("v.mp4"), x))
+    env = [max(map(abs, x[i:i + RATE // 100])) >> 6 for i in range(0, len(x) - RATE // 100, RATE // 100)]
+    print(f"@@{model}{seed} " + base64.b64encode(zlib.compress(json.dumps({"true": true, "raw": raw, "groups": groups, "words": keep[-1], "env": env}).encode())).decode(), flush=True)
